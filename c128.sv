@@ -279,7 +279,7 @@ always @(posedge clk_sys) begin
       if(RESET) do_erase <= 1;
       reset_counter <= 100000;
    end
-   else if(prg_reset & !do_erase) begin
+   else if(prg_reset & ~reset_wait) begin
       do_erase <= 1;
       reset_wait <= 1;
       reset_counter <= 255;
