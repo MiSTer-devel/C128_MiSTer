@@ -156,6 +156,30 @@ generate
 		
 		always @(posedge clk) Fc_offset[i] <= i ? fc_offset_r : fc_offset_l;
 
+		// Approximate bit fade with reSID's measured bus lifetimes in SID cycles.
+		// Only writes and reads of driven registers recharge the bus.
+		reg [19:0] bus_ttl;
+		always @(posedge clk) begin
+			if (reset) begin
+				bus_ttl <= 0;
+				bus_data[i] <= 0;
+			end
+			else if (cs[i] && (we || (addr >= 5'h19 && addr <= 5'h1c))) begin
+				bus_ttl <= mode[i] ? 20'ha2000 : 20'h01d00;
+				if (we) bus_data[i] <= data_in;
+				else case (addr)
+					5'h19: bus_data[i] <= i ? pot_x_r : pot_x_l;
+					5'h1a: bus_data[i] <= i ? pot_y_r : pot_y_l;
+					5'h1b: bus_data[i] <= Misc_Osc3[i];
+					5'h1c: bus_data[i] <= Misc_Env3[i];
+				endcase
+			end
+			else if (ce_1m && bus_ttl != 0) begin
+				bus_ttl <= bus_ttl - 1'b1;
+				if (bus_ttl == 1) bus_data[i] <= 0;
+			end
+		end
+
 		// Register Decoding
 		always @(posedge clk) begin
 			if (reset) begin
@@ -180,7 +204,6 @@ generate
 			end
 			else if(cs[i]) begin
 				if (we) begin
-					bus_data[i] <= data_in;
 					case (addr)
 						5'h00: Voice_1_Freq[i][7:0] <= data_in;
 						5'h01: Voice_1_Freq[i][15:8]<= data_in;
@@ -207,14 +230,6 @@ generate
 						5'h16: Filter_Fc[i][10:3]   <= data_in;
 						5'h17: Filter_Res_Filt[i]   <= data_in;
 						5'h18: Filter_Mode_Vol[i]   <= data_in;
-					endcase
-				end
-				else begin
-					case (addr)
-						5'h19: bus_data[i] = i ? pot_x_r : pot_x_l;
-						5'h1a: bus_data[i] = i ? pot_y_r : pot_y_l;
-						5'h1b: bus_data[i] = Misc_Osc3[i];
-						5'h1c: bus_data[i] = Misc_Env3[i];
 					endcase
 				end
 			end
