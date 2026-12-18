@@ -272,7 +272,8 @@ begin
 							when X"4" =>
 								cs_sidLoc <= not z80m1;
 							when X"5" =>
-								cs_mmuLLoc <= not dma_active;
+								-- CR bit 0 hides Z80 MMU port reads but leaves OUT writes enabled.
+								cs_mmuLLoc <= not dma_active and (cpuWe or not mmu_iosel);
 							when X"6" =>
 								cs_vdcLoc <= not z80m1;
 							when X"7" =>
