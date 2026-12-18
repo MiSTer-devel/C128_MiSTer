@@ -1153,6 +1153,7 @@ port map (
    clk => clk32,
    reset => reset,
    enable => cpuCycT65,
+   tick_1m => enableSid,
    nmi_n => irq_cia2 and nmi_n,
    nmi_ack => nmi_ack,
    irq_n => cpuIrq_n,
@@ -1164,7 +1165,7 @@ port map (
    we => cpuWe_T65,
 
    IOacc => cpuPacc,
-   diIO => cpuPO(7) & cpslk_sense_kb & cpuPO(5) & cass_sense & cpuPO(3) & "111",
+   diIO => '0' & cpslk_sense_kb & cpuPO(5) & cass_sense & cpuPO(3) & "111",
    doIO => cpuPO
 );
 

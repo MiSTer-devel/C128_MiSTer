@@ -25,6 +25,7 @@ entity cpu_6510 is
 		mode    : in  std_logic; -- 0=6510, 1=8502
 		clk     : in  std_logic;
 		enable  : in  std_logic;
+		tick_1m : in  std_logic;
 		reset   : in  std_logic;
 		nmi_n   : in  std_logic;
 		nmi_ack : out std_logic;
@@ -53,12 +54,20 @@ architecture rtl of cpu_6510 is
 	signal currentIO : std_logic_vector(7 downto 0);
 	signal ioDir : std_logic_vector(7 downto 0);
 	signal ioData : std_logic_vector(7 downto 0);
-	signal ioMask : std_logic_vector(7 downto 0);
+	signal floating : std_logic_vector(7 downto 6);
 	
 	signal accessIO : std_logic;
 begin
 
-	cpu: work.T65
+	-- Nominal 8502 and 6510 hold times from VICE c128.h and c64.h.
+	-- Only the output driver charges the floating input.
+	port_charge: for i in 6 to 7 generate
+		timer: entity work.charge_timer
+			generic map (short_ticks => 53000, long_ticks => 350000)
+			port map (clk, reset, tick_1m, ioDir(i), ioData(i), not mode, floating(i));
+	end generate;
+
+	cpu: entity work.T65
 	port map(
 		Mode    => "00",
 		Res_n   => not reset,
@@ -93,6 +102,13 @@ begin
 			end if;
 
 			currentIO <= (ioData and ioDir) or (std_logic_vector(diIO) and not ioDir);
+			if ioDir(7) = '0' then
+				currentIO(7) <= floating(7);
+			end if;
+			-- The 8502 has a real pin for CAPS LOCK on bit 6.
+			if mode = '0' and ioDir(6) = '0' then
+				currentIO(6) <= floating(6);
+			end if;
 
 			if reset = '1' then
 				ioDir <= (others => '0');
