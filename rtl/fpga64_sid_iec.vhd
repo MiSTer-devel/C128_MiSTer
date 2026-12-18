@@ -834,8 +834,15 @@ port map (
 process(clk32)
 begin
    if rising_edge(clk32) then
+      -- In 2 MHz mode the 8502 can use the VIC's half-cycle. With no
+      -- VIC fetch, ramDin can contain unrelated SDRAM traffic. Retain
+      -- the last completed CPU transfer until the VIC drives the bus.
       if sysCycle = CYCLE_VIC3 then
-         lastVicDi <= vicDi;
+         if aec = '1' or turbo_state = '0' or cpuActT65 = '0' then
+            lastVicDi <= vicDi;
+         end if;
+      elsif turbo_state = '1' and cpuActT65 = '1' and cpuCycT65 = '1' and dma_active = '0' then
+         lastVicDi <= cpuData;
       end if;
    end if;
 end process;
