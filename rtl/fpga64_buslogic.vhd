@@ -72,6 +72,9 @@ entity fpga64_buslogic is
 		cpuAddr     : in unsigned(15 downto 0);
 		cpuData     : in unsigned(7 downto 0);
 		vicAddr     : in unsigned(15 downto 0);
+		vicAddrFrom : in unsigned(13 downto 0);
+		vicAddrTo   : in unsigned(13 downto 0);
+		vicFetchMix : in std_logic;
 		vicData     : in unsigned(7 downto 0);
 		sidData     : in unsigned(7 downto 0);
 		mmuData     : in unsigned(7 downto 0);
@@ -143,6 +146,7 @@ architecture rtl of fpga64_buslogic is
 	signal rom4Bank       : unsigned(4 downto 0);
 	signal romCBank       : unsigned(4 downto 0);
 	signal ultimax        : std_logic;
+	signal vicMixChar     : std_logic;
 
 	signal currentAddr    : unsigned(17 downto 0);
 
@@ -204,9 +208,15 @@ begin
 
 	ultimax <= exrom and (not game);
 
+	-- A 6569 RAM-to-character-ROM transition uses the new ROM page
+	-- and the previous mode's low address byte.
+	vicMixChar <= '1' when vicFetchMix = '1' and vicAddr(14) = '0'
+		and vicAddrTo(13 downto 12) = "01" and vicAddrFrom(13 downto 12) /= "01"
+		else '0';
+
 	process(
 		cpuHasBus, aec, dma_active, cpuAddr, tAddr, ultimax, cpuWe, bankSwitch, exrom, game, c128dma,
-		vicAddr, pure64, c128_n, z80_n, z80io, z80m1, mmu_rombank, mmu_iosel, cpuBank, vicBank,
+		vicAddr, vicMixChar, vicAddrFrom, vicAddrTo, pure64, c128_n, z80_n, z80io, z80m1, mmu_rombank, mmu_iosel, cpuBank, vicBank,
       rom1Bank, rom23Bank, rom4Bank, romCBank
 	)
 	begin
@@ -450,11 +460,18 @@ begin
 			-- VIC-II or C64 DMA
 			if aec = '1' then
 				currentAddr <= vicBank & vicAddr;
+				-- The cartridge decodes A15..13 to drive Ultimax. Keep those
+				-- lines independent of Ultimax and mix only the 4 KiB ROM offset.
+				if ultimax = '0' and vicMixChar = '1' then
+					currentAddr(11 downto 0) <= vicAddrTo(11 downto 8) & vicAddrFrom(7 downto 0);
+				end if;
 			else
 				currentAddr <= cpuBank & cpuAddr;
 			end if;
 
-			if ultimax = '0' and vicAddr(13 downto 12)="01" and ((c128_n = '0' and bankSwitch(2) = '0') or (c128_n = '1' and vicAddr(14) = '0')) then
+			if ultimax = '0' and (vicMixChar = '1' or
+				(vicAddr(13 downto 12) = "01" and ((c128_n = '0' and bankSwitch(2) = '0') or
+				 (c128_n = '1' and vicAddr(14) = '0')))) then
 				cs_sysRomLoc <= '1';
 				sysRomBank <= romCBank;
 			elsif ultimax = '1' and vicAddr(13 downto 12)="11" then
