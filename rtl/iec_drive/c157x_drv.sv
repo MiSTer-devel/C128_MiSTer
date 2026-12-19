@@ -60,6 +60,7 @@ module c157x_drv #(parameter DRIVE)
 	output        par_stb_o,
 
 	input         ext_en,
+	input         extram_en,
 	output [14:0] rom_addr,
 	input   [7:0] rom_data,
 
@@ -155,6 +156,7 @@ c157x_logic #(.DRIVE(DRIVE)) c157x_logic
 	.iec_fclk_out(iec_fclk_o),
 
 	.ext_en(ext_en),
+	.extram_en(extram_en),
 	.rom_addr(rom_addr),
 	.rom_data(rom_data),
 

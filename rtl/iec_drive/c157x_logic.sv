@@ -30,6 +30,7 @@ module c157x_logic #(DRIVE)
 	output       iec_fclk_out,
 
 	input        ext_en,
+	input        extram_en,
 	output[14:0] rom_addr,
 	input  [7:0] rom_data,
 
@@ -137,7 +138,8 @@ T65 cpu
 
 // optional 8k RAM at $8000-$9FFF for custom roms
 
-wire extram_cs = ext_en && (cpu_a[15:13] == 'b100);
+// Forcing the cable on must not replace drive ROM at $8000-$9FFF.
+wire extram_cs = extram_en && (cpu_a[15:13] == 'b100);
 
 wire [7:0] extram_do;
 iecdrv_mem #(8,13) extram

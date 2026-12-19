@@ -42,12 +42,12 @@ assign VGA_SCALER = 0;
 // 0         1         2         3          4         5         6
 // 01234567890123456789012345678901 23456789012345678901234567890123
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
-// XXXXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXXXXxxxXXXXXXXXXXXXXXX
+// XXXXXXXXXXXXXXXXXXXXXX XXXXXXXXX XXXXXXXXXXXX Xx xXXXXXXXXXXXXXXX
 
 //                                      1         1         1
 // 6     7         8         9          0         1         2
 // 45678901234567890123456789012345 67890123456789012345678901234567
-// XXXXXXXXXXXX      XXXXXXX                XXXXXXXXXXXXXXXXXXXXXXXX
+// XXXXXXXXXXXX      XXXXXXX         XX     XXXXXXXXXXXXXXXXXXXXXXXX
 
 // bits assigned bottom up: X=identical options from C64 core, x=different use
 // bits assigned top down: X=C128 core specific options
@@ -140,7 +140,7 @@ localparam CONF_STR = {
    "D7P3O[122:121],Drive #8 5.25\" model,Auto,1541,1571;",
    "D0P3O[120:119],Drive #9 5.25\" model,Auto,1541,1571;",
    "P3-;",
-   "P3O[44],Parallel port,Enabled,Disabled;",
+   "P3O[98:97],Parallel Cable,Auto,On,Off;",
 	"P3O[86:85],Drives OSD,Activity Only,If Mounted,Always,Off;",
    "P3-;",
    "P3R[6],Reset Disk Drives;",
@@ -1479,6 +1479,8 @@ reg         drive_rom_wr;
 wire [7:0] drive_track[2];
 wire [1:0] drive_we;
 
+wire par_on = (status[98:97] == 1);
+
 iec_drive iec_drive
 (
    .clk(clk_sys),
@@ -1506,6 +1508,7 @@ iec_drive iec_drive
    .led(drive_led),
    .disk_ready(disk_ready),
 
+   .par_force(par_on),
    .par_data_i(drive_par_i),
    .par_stb_i(drive_stb_i),
    .par_data_o(drive_par_o),
@@ -1565,7 +1568,7 @@ always @(posedge clk_sys) begin
    end
 end
 
-wire disk_parport = ~status[44];
+wire disk_parport = (status[98:97] == 0) | par_on;
 
 reg disk_access;
 always @(posedge clk_sys) begin
@@ -2085,7 +2088,7 @@ always_comb begin
    USER_OUT[0] = 1;
    USER_OUT[1] = 1;
 
-   if(disk_parport & disk_access) begin
+   if(par_on | (disk_parport & disk_access)) begin
       drive_par_i = pb_o;
       drive_stb_i = pc2_n_o;
       pb_i        = drive_par_o;

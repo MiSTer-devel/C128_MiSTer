@@ -183,6 +183,14 @@ Turbo mode can be enabled separately for each CPU. Turbo modes are mostly useful
 
 **Z80 Speed:** The Z80 in a C128 runs at 4 MHz, but is throttled half the time to give the VIC access to the system bus, effectively making it execute at 2 MHz. The `x2` speed setting runs the Z80 CPU without throtteling at the full 4 MHz.
 
+### Parallel cable
+
+The 1541 and 1571 can use a parallel cable for faster transfers with compatible software. The cable shares the User Port with RS232 and extra joysticks. Choose **Drives > Parallel Cable** in the OSD.
+
+- **Auto** (default) connects the cable during disk activity and returns the User Port to the selected expansion after about half a second of inactivity. The drive uses the cable only if the first 8 KB of its 32 KB ROM image is empty, leaving room for expansion RAM.
+- **On** keeps the cable connected even when idle or using a standard drive ROM. Use this for software such as FCOPY that needs the cable before serial disk activity. RS232 and extra User Port joysticks are unavailable in this mode.
+- **Off** disconnects the cable so the selected expansion can use the User Port even during disk activity.
+
 ### RS232
 
 Primary function of RS232 is emulated dial-up connection to old-fashioned BBS.

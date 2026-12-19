@@ -42,6 +42,7 @@ module c157x_multi #(parameter PARPORT=1,DRIVES=2)
 	output        iec_fclk_o,
 
 	// parallel bus
+	input         par_force,
 	input   [7:0] par_data_i,
 	input         par_stb_i,
 	output  [7:0] par_data_o,
@@ -205,7 +206,7 @@ assign     par_stb_o = &{par_stb_d | ~ext_en};
 always_comb begin
 	par_data_o = 8'hFF;
  	for(int i=0; i<NDR; i=i+1) begin
-	 	ext_en[i] = /*rom_sz[drv_mode[i]][1] &*/ empty8k[i] & |PARPORT & ~&drv_mode[i] & ~reset_drv[i];
+		ext_en[i] = (empty8k[i] | par_force) & |PARPORT & ~&drv_mode[i] & ~reset_drv[i];
 		if (ext_en[i]) par_data_o = par_data_o & par_data_d[i];
 	end
 end
@@ -254,6 +255,7 @@ generate
 			.par_stb_o(par_stb_d[i]),
 
 			.ext_en(ext_en[i]),
+			.extram_en(ext_en[i] & empty8k[i]),
 			.rom_addr(mem_a[i]),
 			.rom_data(rom_do[i]),
 

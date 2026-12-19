@@ -36,6 +36,7 @@ module iec_drive #(parameter PARPORT=1,DRIVES=2)
    output        iec_fclk_o,
 
    // parallel bus
+   input         par_force,
    input   [7:0] par_data_i,
    input         par_stb_i,
    output  [7:0] par_data_o,
@@ -178,6 +179,7 @@ c157x_multi #(.PARPORT(PARPORT), .DRIVES(DRIVES)) c157x
    .led(c157x_led),
    .disk_ready(disk_ready),
 
+   .par_force(par_force),
    .par_data_i(par_data_i),
    .par_stb_i(par_stb_i),
    .par_data_o(c157x_par_o),
