@@ -1,5 +1,17 @@
 --------------------------------------------------------------------------------
 -- ****
+-- T80(d) fixes by Sergey Potapov, 2026, checked against the ep4spectrum T80
+-- (z80full, z80ccf, z80memptr clean):
+--  - SCF/CCF: X/Y flags from (Q xor F) or A, Q being whether the previous
+--    instruction wrote the flags (POP AF, EX AF,AF', SET, RES do not).
+--  - Block instructions about to repeat take X/Y from PC; INxR/OTxR also
+--    correct H and P/V.
+--  - MEMPTR after LD A,(BC), LD A,(DE), LD A,(nn) and an interrupted
+--    INxR/OTxR.
+--  - OTIR/OTDR keep the port address (BC) on the bus through their repeat
+--    T-states (INIR/INDR: HL), so ULA contention is judged against it.
+--
+-- ****
 -- T80(c) core. Attempt to finish all undocumented features and provide
 --              accurate timings.
 --
@@ -160,6 +172,13 @@ architecture rtl of T80 is
 	signal WZ                   : std_logic_vector(15 downto 0);        -- MEMPTR register
 	signal TmpAddr2             : std_logic_vector(15 downto 0);        -- Temporary address register
 	signal IR                   : std_logic_vector(7 downto 0);         -- Instruction register
+	-- Q, for the X and Y flags of SCF and CCF. Zilog takes those two bits
+	-- from (Q xor F) or A, where Q is the F value the previous instruction
+	-- wrote, and zero if it wrote none (POP AF and EX AF,AF' count as none).
+	-- After an instruction that wrote F the term is A, after one that did
+	-- not it is F or A, so one bit carries it.
+	signal Q_now                : std_logic;  -- this instruction has computed flags
+	signal Q_touched            : std_logic;  -- ...and so did the one before it
 	signal ISet                 : std_logic_vector(1 downto 0);         -- Instruction set selector
 	signal RegBusA_r            : std_logic_vector(15 downto 0);
 	signal MULU_Prod32          : std_logic_vector(31 downto 0);
@@ -411,6 +430,8 @@ begin
 			A <= (others => '0');
 			WZ <= (others => '0');
 			IR <= "00000000";
+			Q_now <= '0';
+			Q_touched <= '0';
 			ISet <= "00";
 			XY_State <= "00";
 			IStatus <= "00";
@@ -522,6 +543,12 @@ begin
 							WZ(7 downto 0) <= DInst;
 						end if;
 
+						-- Sampled at the opcode fetch: by the time SCF or CCF
+						-- runs, at T_Res of this cycle, it tells whether the
+						-- PREVIOUS instruction changed the flags.
+						Q_touched <= Q_now;
+						Q_now <= '0';
+
 						ISet <= "00";
 						if Prefix /= "00" then
 							if Prefix = "11" then
@@ -619,6 +646,9 @@ begin
 								end if;
 							when aDE =>
 								A <= RegBusC;
+								if SetWZ = "01" then
+									WZ <= RegBusC + "1";
+								end if;
 								if SetWZ = "10" then
 									WZ(7 downto 0) <= RegBusC(7 downto 0) + "1";
 									WZ(15 downto 8) <= ACC;
@@ -629,6 +659,9 @@ begin
 								else
 									A(15 downto 8) <= DI_Reg;
 									A(7 downto 0) <= WZ(7 downto 0);
+									if SetWZ = "01" then
+										WZ <= (DI_Reg & WZ(7 downto 0)) + "1";
+									end if;
 									if SetWZ = "10" then
 										WZ(7 downto 0) <= WZ(7 downto 0) + "1";
 										WZ(15 downto 8) <= ACC;
@@ -637,7 +670,13 @@ begin
 							when others =>
 								if ISet = "10" and IR(7 downto 4) = x"B" and IR(2 downto 1) = "01" and MCycle = 3 and No_BTR = '0' then
 									-- INIR, INDR, OTIR, OTDR
-									A <= RegBusA_r;
+									-- INxR put the address just written (HL) on the
+									-- bus for the repeat T-states; OTxR keep the port
+									-- (BC) there, as a Z80 does, so contention is
+									-- judged against it.
+									if IR(0) = '0' then
+										A <= RegBusA_r;
+									end if;
 								elsif No_PC = '0' or No_BTR = '1' or (I_DJNZ = '1' and IncDecZ = '1') or Mode > 1 then
 									A <= std_logic_vector(PC);
 								end if;
@@ -673,6 +712,7 @@ begin
 						else
 							if I_CPL = '1' then
 								-- CPL
+								Q_now <= '1';
 								ACC <= not ACC;
 								F(Flag_Y) <= not ACC(5);
 								F(Flag_H) <= '1';
@@ -681,24 +721,27 @@ begin
 							end if;
 							if I_CCF = '1' then
 								-- CCF
+								Q_now <= '1';
 								F(Flag_C) <= not F(Flag_C);
-								F(Flag_Y) <= ACC(5);
+								F(Flag_Y) <= ACC(5) or (F(Flag_Y) and not Q_touched);
 								F(Flag_H) <= F(Flag_C);
-								F(Flag_X) <= ACC(3);
+								F(Flag_X) <= ACC(3) or (F(Flag_X) and not Q_touched);
 								F(Flag_N) <= '0';
 							end if;
 							if I_SCF = '1' then
 								-- SCF
+								Q_now <= '1';
 								F(Flag_C) <= '1';
-								F(Flag_Y) <= ACC(5);
+								F(Flag_Y) <= ACC(5) or (F(Flag_Y) and not Q_touched);
 								F(Flag_H) <= '0';
-								F(Flag_X) <= ACC(3);
+								F(Flag_X) <= ACC(3) or (F(Flag_X) and not Q_touched);
 								F(Flag_N) <= '0';
 							end if;
 						end if;
 					end if;
 
 					if (TState = 2 and Really_Wait = '0' and I_BTR = '1' and IR(0) = '1') or (TState = 1 and I_BTR = '1' and IR(0) = '0') then
+						Q_now <= '1';
 						-- INI/IND (IR(0)=0): T = M + (C±1), WZ(7:0) has C±1 from MCycle 1
 						-- OUTI/OUTD (IR(0)=1): T = M + L, ID16(7:0) has L±1
 						if IR(0) = '0' then
@@ -803,6 +846,7 @@ begin
 						case Special_LD(1 downto 0) is
 						when "00" =>
 							ACC <= I;
+							Q_now <= '1';
 							F(Flag_P) <= IntE_FF2;
 							F(Flag_S) <= I(7);
 
@@ -820,6 +864,7 @@ begin
 
 						when "01" =>
 							ACC <= std_logic_vector(R);
+							Q_now <= '1';
 							F(Flag_P) <= IntE_FF2;
 							F(Flag_S) <= R(7);
 
@@ -843,6 +888,12 @@ begin
 				end if;
 
 				if (I_DJNZ = '0' and Save_ALU_r = '1') or ALU_Op_r = "1001" then
+					-- Flags computed here set Q - except SET and RES, which
+					-- reach this commit only to carry their result to the
+					-- register and compute no flags.
+					if ALU_Op_r /= "1010" and ALU_Op_r /= "1011" then
+						Q_now <= '1';
+					end if;
 					if Mode = 3 then
 						F(6) <= F_Out(6);
 						F(5) <= F_Out(5);
@@ -858,6 +909,7 @@ begin
 					end if;
 				end if;
 				if T_Res = '1' and I_INRC = '1' then
+					Q_now <= '1';
 					F(Flag_H) <= '0';
 					F(Flag_N) <= '0';
 					F(Flag_X) <= DI_Reg(3);
@@ -898,12 +950,14 @@ begin
 				end if;
 
 				if TState = 1 and I_BT = '1' then
+					Q_now <= '1';
 					F(Flag_X) <= ALU_Q(3);
 					F(Flag_Y) <= ALU_Q(1);
 					F(Flag_H) <= '0';
 					F(Flag_N) <= '0';
 				end if;
 				if TState = 1 and I_BC = '1' then
+					Q_now <= '1';
 					n := ALU_Q - ("0000000" & F_Out(Flag_H));
 					F(Flag_X) <= n(3);
 					F(Flag_Y) <= n(1);

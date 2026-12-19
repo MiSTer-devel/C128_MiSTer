@@ -337,6 +337,7 @@ begin
 			case to_integer(unsigned(MCycle)) is
 			when 1 =>
 				Set_Addr_To <= aBC;
+				SetWZ <= "01"; -- MEMPTR = BC+1
 			when 2 =>
 				Read_To_Acc <= '1';
 			when others => null;
@@ -347,6 +348,7 @@ begin
 			case to_integer(unsigned(MCycle)) is
 			when 1 =>
 				Set_Addr_To <= aDE;
+				SetWZ <= "01"; -- MEMPTR = DE+1
 			when 2 =>
 				Read_To_Acc <= '1';
 			when others => null;
@@ -372,6 +374,7 @@ begin
 					LDZ <= '1';
 				when 3 =>
 					Set_Addr_To <= aZI;
+					SetWZ <= "01"; -- MEMPTR = nn+1
 					Inc_PC <= '1';
 				when 4 =>
 					Read_To_Acc <= '1';
