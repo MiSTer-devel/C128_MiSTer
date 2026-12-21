@@ -53,6 +53,7 @@ reg        cfield, ncfield;
 reg        newsrow;
 
 wire [7:0] vd = 8'(reg_vd - (|reg_vss ? 0 : 1));
+wire borderedInterlaceBitmap = (&reg_im) && reg_text && reg_vd < reg_vt;
 
 function [5:0] firstRowHeight;
    input [4:0] ctv;
@@ -127,11 +128,13 @@ always @(posedge clk) begin
 					srow <= 0;
 					newsrow <= 1;
 
-					frameFetched <= 0;
+					// An early bitmap reload supplies both fields. Keep advancing
+					// through row zero between them instead of reloading the base.
+					frameFetched <= borderedInterlaceBitmap && !cfield && frameFetched;
 					if (~&reg_im || cfield || !reg_text)
 						fetchFrame <= ~frameFetched;
 
-					fetchLine <= cfield & reg_text & |ctv;
+					fetchLine <= cfield & reg_text & |ctv & !borderedInterlaceBitmap;
 				end
 			end
 			else begin
@@ -189,7 +192,7 @@ always @(posedge clk) begin
 						nsline <= nsline+1'd1;
 
 						if (nsline==reg_va)
-							fetchLine <= 0;
+							fetchLine <= borderedInterlaceBitmap && !cfield;
 					end
 				end
 				else begin
@@ -210,10 +213,16 @@ always @(posedge clk) begin
 		if (row != crow && displayStart)
 			row <= crow;
 
-		if (newsrow && lineStart) begin
-			if (srow==1 && |ctv)
+		// At half-line zero the second field still fetches the last
+		// scanline of the first bitmap. Display the first complete pair.
+		if (lineStart && srow==1 && |ctv) begin
+			if (borderedInterlaceBitmap && ctv > 1)
+				vVisible <= |nsline;
+			else if (newsrow)
 				vVisible <= 1;
+		end
 
+		if (newsrow && lineStart) begin
 			if (srow==reg_vd+1 || srow==0)
 				vVisible <= 0;
 

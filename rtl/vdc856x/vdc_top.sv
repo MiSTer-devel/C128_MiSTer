@@ -131,6 +131,17 @@ wire	      hsync_pos;
 wire        busy;
 wire  		hVisible, vVisible, hdispen;
 
+// A full-height interlaced bitmap can keep fetching past VSYNC and
+// wrap through address zero. Keep the beam blank until the next field,
+// without changing the display status that software polls.
+reg blank_tail;
+always @(posedge clk) begin
+	if (reset || !vVisible)
+		blank_tail <= 0;
+	else if (vsync_pos && &reg_im && reg_text && !reg_atr && reg_vd == reg_vt && reg_vp < reg_vd)
+		blank_tail <= 1;
+end
+
 assign      vsync = vsync_pos ^ (~version & reg_vspol);
 assign      hsync = hsync_pos ^ (~version & reg_hspol);
 
@@ -275,7 +286,7 @@ vdc_video #(
 	.cursorV(cursorV),
 
 	.hVisible(hVisible),
-	.vVisible(vVisible),
+	.vVisible(vVisible && !blank_tail),
 	.hdispen(hdispen),
 	.blink(blink),
 	.rowbuf(rowbuf),
