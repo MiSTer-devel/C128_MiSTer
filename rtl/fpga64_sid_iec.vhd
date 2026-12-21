@@ -207,8 +207,7 @@ port(
    vdcDebug    : in  std_logic;
 
    -- D7xx port
-   d7port      : out unsigned(7 downto 0);
-   d7port_trig : out std_logic;
+   d7_access   : out std_logic;
 
    -- System memory size
    sys256k     : in  std_logic;
@@ -1234,21 +1233,7 @@ end process;
 -- D7xx port
 -- -----------------------------------------------------------------------
 
-process(clk32)
-begin
-   if rising_edge(clk32) then
-      d7port_trig <= '0';
-
-      if reset = '1' then
-         d7port <= X"00";
-      elsif sysCycle = CYCLE_CPU6 then
-         if io7_i = '1' and cs_enable = '1' then
-            d7port <= cpuDo;
-            d7port_trig <= cpuWe;
-         end if;
-      end if;
-   end if;
-end process;
+d7_access <= io7_i and cs_enable when sysCycle = CYCLE_CPU6 and reset = '0' else '0';
 
 -- -----------------------------------------------------------------------
 -- CPU / DMA

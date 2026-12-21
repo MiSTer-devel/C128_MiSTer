@@ -361,11 +361,13 @@ wire  [21:0] gamma_bus;
 wire   [7:0] pd1,pd2,pd3,pd4;
 
 wire  [64:0] RTC;
+wire  [35:0] ext_bus;
 
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(2), .BLKSZ(1)) hps_io
 (
    .clk_sys(clk_sys),
    .HPS_BUS(HPS_BUS),
+   .EXT_BUS(ext_bus),
 
    .joystick_0(joyA),
    .joystick_1(joyB),
@@ -511,6 +513,8 @@ wire [24:0] cart_addr;
 wire cart_mem_req;
 wire cart_floating;
 
+reg [4:0] megabit_bank;
+
 cartridge #(
    .RAM_ADDR(RAM_ADDR),
    .CRM_ADDR(CRM_ADDR),
@@ -536,7 +540,7 @@ cartridge #(
    .cart_bank_addr(ioctl_load_addr[20:13]),
    .cart_bank_wr(cart_hdr_wr),
    .cart_boot(~status[38]),
-   .cart_bank_int(d7port[4:0]),
+   .cart_bank_int(megabit_bank),
 
    .sysRom(sysRom),
    .sysRomBank(sysRomBank),
@@ -1249,8 +1253,24 @@ wire        romL;
 wire        romH;
 wire        UMAXromH;
 
-wire [7:0]  d7port;
-wire        d7port_trig;
+wire        d7_access;
+wire        debug_enabled;
+wire        debug_write = debug_enabled && d7_access && ram_we && c128_addr[7:0] == 8'hFF;
+
+// Preserve MegaBit128 bank selection except for writes claimed by the mailbox.
+always @(posedge clk_sys) begin
+   if (!reset_n) megabit_bank <= 0;
+   else if (d7_access && !debug_write) megabit_bank <= c128_data_out[4:0];
+end
+
+test_mailbox mailbox_inst (
+   .clk_sys(clk_sys),
+   .reset(~reset_n),
+   .EXT_BUS(ext_bus),
+   .debug_enabled(debug_enabled),
+   .exit_write(debug_write),
+   .exit_data(c128_data_out)
+);
 
 wire [17:0] audio_l,audio_r;
 
@@ -1439,8 +1459,7 @@ fpga64_sid_iec #(
    .cass_sense(~tape_adc_act & (use_tape ? cass_sense : cass_rtc)),
    .cass_read(tape_adc_act ? ~tape_adc : cass_read),
 
-   .d7port(d7port),
-   .d7port_trig(d7port_trig),
+   .d7_access(d7_access),
 
    .c128_n(c128_n),
    .z80_n(z80_n)
