@@ -155,7 +155,7 @@ architecture rtl of video_vicii_656x is
 	signal ECM: std_logic; -- Extended color mode
 	signal ECMDelay: std_logic;
 	signal MCM: std_logic; -- Multi color mode
-	signal MCMDelay: std_logic;
+	signal MCMColor: std_logic;
 	signal DEN: std_logic; -- DMA enable
 	signal RSEL: std_logic; -- Visible rows selection (24/25)
 	signal CSEL: std_logic; -- Visible columns selection (38/40)
@@ -502,7 +502,12 @@ vicStateMachine: process(clk)
 			MDMA_next, refreshCounter, mode6567R8)
 		variable bitmapAddr : unsigned(13 downto 0);
 		variable charAddr : unsigned(13 downto 0);
+		variable fetchECM : std_logic;
 	begin
+		fetchECM := ECMPrev;
+		if variant = "00" then
+			fetchECM := ECM;
+		end if;
 		bitmapAddr := CB(13) & colCounter & rowCounter;
 		charAddr := CB & nextChar(7 downto 0) & rowCounter;
 
@@ -515,10 +520,9 @@ vicStateMachine: process(clk)
 		vicAddrLoc <= (others => '1');
 		if (idle = '0')
 		and shiftChars then
-			-- 6569 (NMOS): the g-access uses the new mode immediately, but a BMM
-			-- bit that was set in the previous cycle still selects the bitmap
-			-- address (VICE: regs[0x11] | (reg11_delay & 0x20)).
-			if BMM = '1' or (BMMPrev = '1' and variant = "00") then
+			-- HMOS uses the previous $D011 for the graphics fetch.
+			-- NMOS also selects bitmap immediately on a rising BMM.
+			if BMMPrev = '1' or (variant = "00" and BMM = '1') then
 				vicAddrLoc <= bitmapAddr;
 			else
 				vicAddrLoc <= charAddr;
@@ -575,7 +579,7 @@ vicStateMachine: process(clk)
 			end if;
 		when others =>
 			-- 6567R8 idle slots read $3FFF, including in extended color mode.
-			if ECM = '1' and not (mode6567R8 = '1' and
+			if fetchECM = '1' and not (mode6567R8 = '1' and
 			   (vicCycle = cycleIdle2 or vicCycle = cycleCalcSprites)) then
 				vicAddrLoc(10 downto 9) <= "00";
 			end if;
@@ -597,7 +601,7 @@ vicStateMachine: process(clk)
 	end process;
 
 -- -----------------------------------------------------------------------
--- Mode bits of the previous cycle (6569 g-access address quirk)
+-- Previous mode bits for graphics addressing
 -- -----------------------------------------------------------------------
 -- Sampled at the end of phi2. A $D011 write in phi2 of cycle N reaches
 -- BMM/ECM in phi1 of cycle N+1 (myWr_b), so during the g-access of cycle
@@ -1141,6 +1145,10 @@ calcBorders: process(clk)
 -- Pixel generator for Text/Bitmap screen
 -- -----------------------------------------------------------------------
 calcBitmap: process(clk)
+	variable prevMCM : std_logic;
+	variable prevForeground : std_logic;
+	variable holdMode : boolean;
+	variable lastScroll : unsigned(2 downto 0);
 	variable multiColor : std_logic;
 	begin
 		if rising_edge(clk) then
@@ -1158,7 +1166,12 @@ calcBitmap: process(clk)
 				-- otherwise they'll be overwritten too soon
 				if rasterXDelay(2 downto 0) = "111" then
 					waitingChar_r <= waitingChar;
-					waitingPixels_r <= waitingPixels;
+					-- The vertical border can close after this byte was fetched.
+					if TBBorder = '1' then
+						waitingPixels_r <= (others => '0');
+					else
+						waitingPixels_r <= waitingPixels;
+					end if;
 				end if;
 				
 				--
@@ -1166,14 +1179,32 @@ calcBitmap: process(clk)
 				-- otherwise shift pixels
 				if shiftLoadEna and xscroll = rasterXDelay(2 downto 0) then
 					shifting_ff <= '0';
+					lastScroll := xscroll;
 					shiftingChar <= waitingChar_r;
 					shiftingPixels <= waitingPixels_r;
 					currentPixels <= waitingPixels_r(7 downto 6);
+				elsif not shiftLoadEna and lastScroll = rasterXDelay(2 downto 0) then
+					-- The empty cell after the last fetch ends a held multicolor pair.
+					currentPixels <= "00";
+					shiftingPixels <= (others => '0');
+					shifting_ff <= '0';
 				else
 					shiftingPixels <= shiftingPixels(6 downto 0) & '0';
-					if multiColor = '0' or shifting_ff = '1' then
+					-- On entry to multicolor the first dot holds the
+					-- previous pixel, then a new pair starts.
+					if prevMCM = '0' and multiColor = '1' then
+						shifting_ff <= '1';
+					elsif multiColor = '0' or shifting_ff = '1' then
 						currentPixels <= shiftingPixels(6 downto 5);
 					end if;
+				end if;
+
+				prevMCM := MCM;
+
+				-- Hires produces one bit per dot. The next dot must not
+				-- become a color bit when multicolor decode switches first.
+				if MCM = '0' then
+					currentPixels(0) <= '0';
 				end if;
 
 				--
@@ -1182,9 +1213,59 @@ calcBitmap: process(clk)
 
 				currentPixels_d <= currentPixels;
 				shiftingChar_d <= shiftingChar;
-				MCMDelay <= MCM;
-				ECMDelay <= ECM;
-				BMMDelay <= BMM;
+				-- The color decoder sees $D016 before the shifter.
+				if reset = '1' then
+					MCMColor <= MCM;
+				elsif myWr_a = '1' and addr_r = "010110" then
+					-- Only the 8565 holds the illegal-mode and bitmap color
+					-- selects for an extra dot when multicolor turns off.
+					if vic2e = '1' or variant = "00" or di_r(4) = '1' or
+					   (ECM = '0' and (BMM = '0' or currentPixels = "00")) then
+						MCMColor <= di_r(4);
+					end if;
+				elsif myWr_b = '1' and addr_r = "010110" then
+					MCMColor <= di_r(4);
+				end if;
+
+				if reset = '1' then
+					ECMDelay <= ECM;
+					BMMDelay <= BMM;
+				elsif vic2e = '1' then
+					-- On the 8566R3 both edges take effect at the character
+					-- boundary, independent of the graphics data.
+					if rasterX(2 downto 0) = "111" then
+						ECMDelay <= ECM;
+						BMMDelay <= BMM;
+					end if;
+				elsif variant = "00" then
+					-- NMOS $D011 rises with the early write strobe. Falling
+					-- edges propagate later, after the register write.
+					if myWr_a = '1' and addr_r = "010001" then
+						ECMDelay <= ECM or di_r(6);
+						BMMDelay <= BMM or di_r(5);
+					elsif myWr_b = '1' and addr_r = "010001" then
+						if ECM = '1' then
+							BMMDelay <= di_r(5);
+						end if;
+					else
+						ECMDelay <= ECM;
+						BMMDelay <= BMM;
+					end if;
+				else
+					-- The 8565 takes an extra dot to leave an illegal ECM mode.
+					-- Approximate the data-dependent bitmap release using
+					-- foreground bits two dots apart.
+					holdMode := (ECMDelay = '1' and ECM = '0' and
+					             (BMMDelay = '1' or MCMColor = '1')) or
+					            (BMMDelay = '1' and BMM = '0' and
+					             (ECMDelay = '1' or prevForeground = currentPixels(1)));
+					if rasterX(2 downto 0) = "000" or
+					   (rasterX(2 downto 0) = "111" and not holdMode) then
+						ECMDelay <= ECM;
+						BMMDelay <= BMM;
+					end if;
+				end if;
+				prevForeground := currentPixels_d(1);
 			end if;
 
 			--
@@ -1194,7 +1275,7 @@ calcBitmap: process(clk)
 			and phi = '0' then
 				-- Store the characters until shiftregister is empty
 				waitingPixels <= (others => '0');
-				if shiftChars then
+				if shiftChars and TBBorder = '0' then
 					waitingPixels <= di;
 					waitingChar <= (others => '0');
 					if idle = '0' then
@@ -1464,7 +1545,7 @@ calcBitmap: process(clk)
 
 			-- Multicolor mode is active with MCM, but for character
 			-- mode it depends on bit3 of color ram too.
-			multiColor := MCMDelay and (BMMDelay or ECMDelay or shiftingChar_d(11));
+			multiColor := MCMColor and (BMMDelay or ECMDelay or shiftingChar_d(11));
 
 			--
 			-- Calculate color of next pixel
@@ -1484,7 +1565,7 @@ calcBitmap: process(clk)
 					when others => null;
 					end case;
 				end if;
-			elsif (MCMDelay = '0') and (BMMDelay = '0') and (ECMDelay = '1') then
+			elsif (MCMColor = '0') and (BMMDelay = '0') and (ECMDelay = '1') then
 				-- extended-color character mode
 				-- multiple background colors but only 64 characters
 				if currentPixels_d(1) = '1' then
@@ -1497,14 +1578,14 @@ calcBitmap: process(clk)
 					when others	=> null;
 					end case;
 				end if;
-			elsif emulateGraphics and (MCMDelay = '0') and (BMMDelay = '1') and (ECMDelay = '0') then
+			elsif emulateGraphics and (MCMColor = '0') and (BMMDelay = '1') and (ECMDelay = '0') then
 				-- highres bitmap mode
 				if currentPixels_d(1) = '1' then
 					pixelColor := shiftingChar_d(7 downto 4);
 				else
 					pixelColor := shiftingChar_d(3 downto 0);
 				end if;
-			elsif emulateGraphics and (MCMDelay = '1') and (BMMDelay = '1') and (ECMDelay = '0') then
+			elsif emulateGraphics and (MCMColor = '1') and (BMMDelay = '1') and (ECMDelay = '0') then
 				-- Multi-color bitmap mode
 				case currentPixels_d is
 				when "01" => pixelColor := shiftingChar_d(7 downto 4);
