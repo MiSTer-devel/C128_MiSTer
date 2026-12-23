@@ -492,6 +492,7 @@ wire load_flt = ioctl_index[5:0] == 7;                                 // OSD "l
 
 wire sysRom;
 wire [4:0] sysRomBank;
+wire force_ultimax;
 wire game;
 wire game_mmu;
 wire exrom;
@@ -541,6 +542,7 @@ cartridge #(
    .exrom(exrom),
    .exrom_in(exrom_mmu),
    .game(game),
+   .force_ultimax(force_ultimax),
    .game_in(game_mmu),
 
    .c128_n(c128_n),
@@ -1332,6 +1334,7 @@ fpga64_sid_iec #(
    .vdcActiveV(vdcActiveV),
 
    .game(game),
+   .force_ultimax(force_ultimax),
    .game_mmu(game_mmu),
    .exrom(exrom),
    .exrom_mmu(exrom_mmu),

@@ -62,6 +62,7 @@ entity fpga64_buslogic is
 		cpslk_sense : in std_logic;
 
 		-- From cartridge port
+		io_ultimax  : in std_logic;
 		game        : in std_logic;
 		exrom       : in std_logic;
 		io_rom      : in std_logic;
@@ -138,7 +139,6 @@ architecture rtl of fpga64_buslogic is
 	signal cs_romFLLoc    : std_logic;
 	signal cs_romFHLoc    : std_logic;
 	signal cs_UMAXromHLoc : std_logic;
-	signal cs_UMAXnomapLoc: std_logic;
 	signal c128dma        : std_logic;
 	signal rom14A12       : std_logic;
 	signal rom1Bank       : unsigned(4 downto 0);
@@ -215,11 +215,27 @@ begin
 		else '0';
 
 	process(
-		cpuHasBus, aec, dma_active, cpuAddr, tAddr, ultimax, cpuWe, bankSwitch, exrom, game, c128dma,
+		cpuHasBus, aec, dma_active, cpuAddr, tAddr, ultimax, io_ultimax, cpuWe, bankSwitch, exrom, game, c128dma,
 		vicAddr, vicMixChar, vicAddrFrom, vicAddrTo, pure64, c128_n, z80_n, z80io, z80m1, mmu_rombank, mmu_iosel, cpuBank, vicBank,
       rom1Bank, rom23Bank, rom4Bank, romCBank
 	)
+		variable cpuPage : std_logic_vector(3 downto 0);
+		variable mmuHighSelected : boolean;
+		variable z80ColorSelected : boolean;
+		variable ioD128Selected : boolean;
+		variable ramD64Override : boolean;
+		variable ioD64Selected : boolean;
 	begin
+		cpuPage := std_logic_vector(cpuAddr(15 downto 12));
+		mmuHighSelected := cpuPage = X"F" and dma_active = '0' and
+			cpuAddr(11 downto 4) = X"F0" and cpuAddr(3 downto 0) < X"5";
+		z80ColorSelected := cpuPage = X"1" and cpuAddr(11 downto 10) = B"00" and z80_n = '0' and mmu_iosel = '0';
+		ioD128Selected := cpuPage = X"D" and ((z80_n = '1' and mmu_iosel = '0') or z80io = '1');
+		ramD64Override := io_ultimax = '0' and bankSwitch(1) = '0' and bankSwitch(0) = '0' and z80io = '0';
+		ioD64Selected := cpuPage = X"D" and not ramD64Override and
+			(io_ultimax = '1' or bankSwitch(2) = '1' or (mmu_iosel = '0' and z80io = '1'));
+
+		cs_ram <= '1';
 		currentAddr <= (others => '1');
 		colorA10 <= '0';
 		systemWe <= '0';
@@ -242,7 +258,6 @@ begin
 		cs_romFLLoc <= '0'; -- internal function rom L
 		cs_romFHLoc <= '0'; -- internal function rom H
 		cs_UMAXromHLoc <= '0'; -- Ultimax flag for the VIC access - LCA
-		cs_UMAXnomapLoc <= '0';
 
 		if cpuHasBus = '1' or c128dma = '1' then
 			-- CPU or C128 DMA
@@ -254,10 +269,13 @@ begin
 
 			if c128_n = '0' then
 				-- C128
+				if mmuHighSelected or z80ColorSelected or ioD128Selected then
+					cs_ram <= '0';
+				end if;
 
-				case cpuAddr(15 downto 12) is
+				case cpuPage is
 				when X"C" | X"E" | X"F" =>
-					if dma_active = '0' and cpuAddr(15 downto 4) = X"FF0" and cpuAddr(3 downto 0) < X"5" then
+					if mmuHighSelected then
 						cs_mmuHLoc <= '1';
 					elsif cpuWe = '0' and z80io = '0' then
 						case mmu_rombank is
@@ -275,7 +293,7 @@ begin
 						cs_ramLoc <= '1';
 					end if;
 				when X"D" =>
-					if (z80_n = '1' and mmu_iosel = '0') or z80io = '1' then
+					if ioD128Selected then
 						case cpuAddr(11 downto 8) is
 							when X"0" | X"1" | X"2" | X"3" =>
 								cs_vicLoc <= '1';
@@ -340,7 +358,7 @@ begin
 						cs_ramLoc <= '1';
 					end if;
 				when X"1" =>
-					if cpuAddr(11 downto 10) = B"00" and z80_n = '0' and mmu_iosel = '0' then
+					if z80ColorSelected then
 						cs_colorLoc <= '1';
 					else
 						cs_ramLoc <= '1';
@@ -359,8 +377,11 @@ begin
 				systemWe <= cpuWe;
 			else
 				-- C64 mode
+				if z80ColorSelected or ioD64Selected then
+					cs_ram <= '0';
+				end if;
 
-				case cpuAddr(15 downto 12) is
+				case cpuPage is
 				when X"E" | X"F" =>
 					if ultimax = '1' then
 						-- pass cpuWe to cartridge. Cartridge must block writes if no RAM connected.
@@ -374,10 +395,10 @@ begin
 						cs_ramLoc <= '1';
 					end if;
 				when X"D" =>
-					if ultimax = '0' and bankSwitch(1) = '0' and bankSwitch(0) = '0' and z80io = '0' then
+					if ramD64Override then
 						-- 64Kbyte RAM layout
 						cs_ramLoc <= '1';
-					elsif ultimax = '1' or bankSwitch(2) = '1' or (mmu_iosel = '0' and z80io = '1') then
+					elsif ioD64Selected then
 						case cpuAddr(11 downto 8) is
 							when X"0" | X"1" | X"2" | X"3" =>
 								cs_vicLoc <= '1';
@@ -415,7 +436,7 @@ begin
 					end if;
 				when X"A" | X"B" =>
 					if ultimax = '1' then
-						cs_UMAXnomapLoc <= '1';
+						null;
 					elsif exrom = '0' and game = '0' and bankSwitch(1) = '1' then
 						-- this case should write to both C64 RAM and Cart RAM (if RAM is connected)
 						cs_romHLoc <= '1';
@@ -438,7 +459,7 @@ begin
 						cs_ramLoc <= '1';
 					end if;
 				when X"1" =>
-					if cpuAddr(11 downto 10) = B"00" and z80_n = '0' and mmu_iosel = '0' then
+					if z80ColorSelected then
 						cs_colorLoc <= '1';
 					else
 						cs_ramLoc <= '1';
@@ -449,8 +470,6 @@ begin
 					-- If not in Ultimax mode access ram
 					if ultimax = '0' then
 						cs_ramLoc <= '1';
-					else
-						cs_UMAXnomapLoc <= '1';
 					end if;
 				end case;
 
@@ -491,7 +510,6 @@ begin
 		end if;
 	end process;
 
-	cs_ram <= cs_ramLoc or cs_romLLoc or cs_romHLoc or cs_romFLLoc or cs_romFHLoc or cs_UMAXromHLoc or cs_UMAXnomapLoc or cs_sysRomLoc;
 	cs_vic <= cs_vicLoc;
 	cs_sid <= cs_sidLoc;
 	cs_mmuH <= cs_mmuHLoc;

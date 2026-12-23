@@ -34,6 +34,7 @@ module cartridge
 	input             cart_boot,
 	input       [4:0] cart_bank_int,       // Internal function ROM bank number (MegaBit128)
 
+	output reg        force_ultimax,   // Only $E000-$FFFF. MMU I/O decode bypasses this override.
 	output            exrom,					// exrom line output (from cartridge)
 	input             exrom_in,				// exrom line input (to cartridge)
 	output            game,						// game line output (from cartridge)
@@ -89,7 +90,7 @@ reg        IOF_wr_ena;
 
 reg        exrom_overide;
 reg        game_overide;
-assign     {exrom, game} = force_ultimax ? 2'b10 : {exrom_overide, game_overide};
+assign     {exrom, game} = {exrom_overide, game_overide};
 
 // C64 cart: 64 banks of 8K, C128 cart: 32 banks of 16K
 (* ramstyle = "logic" *) reg [6:0] lobanks[0:63];
@@ -160,7 +161,6 @@ reg  ram_bank;
 reg  reu_map;
 reg  clock_port;
 reg  rom_kbb;
-reg  force_ultimax;
 reg  ezrom_en;
 reg  [7:0] last_ioe;
 

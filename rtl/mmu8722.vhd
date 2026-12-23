@@ -33,6 +33,8 @@ entity mmu8722 is
 		-- 6529 style bidir pins
 		d4080i: in std_logic := '1';
 		d4080o: out std_logic;
+		force_ultimax: in std_logic;
+		io_ultimax: out std_logic;
 		exromi: in std_logic := '1';
 		exromo: out std_logic;
 		gamei: in std_logic := '1';
@@ -171,9 +173,12 @@ begin
 -- -----------------------------------------------------------------------
 	d4080 <= d4080i and reg_d4080;
 	d4080o <= d4080;
-	game <= gamei and reg_game;
+	-- Kingsoft can only force Ultimax at $E000-$FFFF. A CPU $Dxxx
+	-- access can map to page zero or one, but never into that range.
+	io_ultimax <= (exromi and reg_exrom) and not (gamei and reg_game);
+	game <= gamei and reg_game and not force_ultimax;
 	gameo <= game;
-	exrom <= exromi and reg_exrom;
+	exrom <= (exromi or force_ultimax) and reg_exrom;
 	exromo <= exrom;
 	fsdir <= fsdiri and reg_fsdir;
 	fsdiro <= fsdir;

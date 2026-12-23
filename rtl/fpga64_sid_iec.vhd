@@ -106,6 +106,7 @@ port(
    vdcActiveV  : out std_logic;
 
    -- cartridge port
+   force_ultimax : in std_logic;
    game        : in  std_logic;
    game_mmu    : out std_logic;
    exrom       : in  std_logic;
@@ -387,6 +388,7 @@ signal tAddr        : unsigned(15 downto 0);
 signal cpuBank      : unsigned(1 downto 0);
 signal vicBank      : unsigned(1 downto 0);
 signal colorA10     : std_logic;
+signal io_ultimax  : std_logic;
 signal mmu_exrom    : std_logic;
 signal mmu_game     : std_logic;
 signal mmu_c128_n   : std_logic;
@@ -643,6 +645,8 @@ port map (
 
    d4080i => d4080_sel,
 
+   force_ultimax => force_ultimax,
+   io_ultimax => io_ultimax,
    exromi => exrom,
    exromo => mmu_exrom,
 
@@ -684,6 +688,7 @@ port map (
    vicBank => vicBank,
    cpslk_sense => cpslk_sense_cpu,
 
+   io_ultimax => io_ultimax,
    game => mmu_game,
    exrom => mmu_exrom,
    io_rom => io_rom,
