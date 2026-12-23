@@ -21,6 +21,8 @@ module iec_drive #(parameter PARPORT=1,DRIVES=2)
    input         img_readonly,
    input  [31:0] img_size,
    input   [3:0] img_type,
+   input   [2:0] rpm,
+   input         wobble,
 
    output  [N:0] led,
    output        disk_ready,
@@ -55,6 +57,15 @@ module iec_drive #(parameter PARPORT=1,DRIVES=2)
    output  [7:0] sd_buff_din[NDR],
    input         sd_buff_wr,
 
+   input         clk_video,
+   output  [N:0] ddr_rd, ddr_we,
+   output  [N:0][28:0] ddr_addr,
+   output  [N:0][7:0] ddr_burst,
+   output  [N:0][63:0] ddr_wdata,
+   input   [N:0] ddr_busy,
+   input   [N:0] ddr_ready,
+   input  [63:0] ddr_data,
+
    // input  [31:0] rom_file_ext,
    input         rom_loading,
    output        rom_req,
@@ -66,10 +77,10 @@ module iec_drive #(parameter PARPORT=1,DRIVES=2)
 localparam NDR = (DRIVES < 1) ? 1 : (DRIVES > 4) ? 4 : DRIVES;
 localparam N   = NDR - 1;
 
-reg [N:0] img_ds;        // dual sided disk image (d71/g71)
-reg [N:0] img_gcr;       // gcr enabled disk image (d64/g64/d71/g71)
-reg [N:0] img_mfm;       // mfm enabled disk image (g64/g71)
-reg [N:0] img_hd;        // HD (3.5") disk image (d81)
+reg [N:0] img_ds = 0;    // dual sided disk image (d71/g71)
+reg [N:0] img_gcr = 0;   // gcr enabled disk image (d64/g64/d71/g71)
+reg [N:0] img_mfm = 0;   // mfm enabled disk image (g64/g71)
+reg [N:0] img_hd = 0;    // HD (3.5") disk image (d81)
 reg [3:0] rom_bank[NDR]; // ROM bank selector
 always @(posedge clk_sys)
    for(int i=0; i<NDR; i=i+1) begin
@@ -160,6 +171,30 @@ wire  [N:0] c157x_sd_rd, c157x_sd_wr;
 wire  [5:0] c157x_sd_blk_cnt[NDR];
 wire [14:0] c157x_mem_a[NDR];
 
+wire [N:0] dma_req, dma_ready, dma_valid;
+wire [N:0][28:0] dma_addr;
+wire [N:0][5:0] dma_words;
+wire [N:0][63:0] dma_data;
+wire [N:0] dma_write, dma_pack_we;
+wire [N:0][4:0] dma_pack_addr;
+wire [N:0][63:0] dma_pack_data;
+generate
+genvar d;
+for (d = 0; d < NDR; d = d + 1) begin : drive_dma
+   iec_ddram_bridge bridge (
+      .clk_sys(clk_sys),
+      .req(dma_req[d]), .addr(dma_addr[d]), .words(dma_words[d]),
+      .write(dma_write[d]), .pack_we(dma_pack_we[d]),
+      .pack_addr(dma_pack_addr[d]), .pack_data(dma_pack_data[d]),
+      .ready(dma_ready[d]), .valid(dma_valid[d]), .data(dma_data[d]),
+      .clk_video(clk_video),
+      .ddr_rd(ddr_rd[d]), .ddr_we(ddr_we[d]), .ddr_addr(ddr_addr[d]),
+      .ddr_burst(ddr_burst[d]), .ddr_wdata(ddr_wdata[d]),
+      .ddr_busy(ddr_busy[d]), .ddr_ready(ddr_ready[d]), .ddr_data(ddr_data)
+   );
+end
+endgenerate
+
 c157x_multi #(.PARPORT(PARPORT), .DRIVES(DRIVES)) c157x
 (
    .clk(clk),
@@ -199,6 +234,9 @@ c157x_multi #(.PARPORT(PARPORT), .DRIVES(DRIVES)) c157x
 
    .img_mounted(img_mounted),
    .img_size(img_size),
+   .img_type(img_type),
+   .rpm(rpm),
+   .wobble(wobble),
    .img_readonly(img_readonly),
    .img_ds(img_ds),
    .img_gcr(img_gcr),
@@ -213,6 +251,16 @@ c157x_multi #(.PARPORT(PARPORT), .DRIVES(DRIVES)) c157x
    .sd_buff_dout(sd_buff_dout),
    .sd_buff_din(c157x_sd_buff_dout),
    .sd_buff_wr(sd_buff_wr),
+   .ddr_req(dma_req),
+   .ddr_addr(dma_addr),
+   .ddr_words(dma_words),
+   .ddr_write(dma_write),
+   .ddr_pack_we(dma_pack_we),
+   .ddr_pack_addr(dma_pack_addr),
+   .ddr_pack_data(dma_pack_data),
+   .ddr_ready(dma_ready),
+   .ddr_valid(dma_valid),
+   .ddr_data(dma_data),
    .out_track(c157x_out_track),
    .out_we(c157x_out_we)
 );

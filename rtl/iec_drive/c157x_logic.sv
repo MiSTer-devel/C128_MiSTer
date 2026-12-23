@@ -44,6 +44,7 @@ module c157x_logic #(DRIVE)
 	output       hinit,         // init head buffer
 	input        hclk,          // bit clock
 	input        hf,            // signal from head
+	input        gcr_track,
 	output       ht,            // signal to head
 
 	output       side,          // disk side  
@@ -389,6 +390,8 @@ c157x_h156 c157x_h156
 	.hclk(hclk),
 	.ht(gcr_ht),
 	.hf(hf),
+	.gcr_index(index_sense),
+	.gcr_track(gcr_track),
 
 	.mode(mode),
 	.soe(soe),

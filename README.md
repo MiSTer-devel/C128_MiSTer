@@ -230,7 +230,25 @@ To get real time in GEOS, copy CP-CLOCK64-1.3 from supplied [disk](https://githu
 ### Raw GCR mode
 
 C1541/C1571 implementation works in raw GCR mode (D64/D71 format is converted to GCR and then back when saved), so some non-standard tracks are supported if G64/G71 file format is used. Support formatting and some copiers using raw track copy. Speed zones aren't supported (yet), but system follows the speed setting, so variable speed within a track should work.
-Protected disk in most cases won't work yet and still require further tuning of access times to comply with different protections.
+
+Advanced C1541/C1571 features:
+* Accurate low-level read logic based on original schematics
+* Physical disk rotation simulation
+* AGC flux events (weak bits)
+* Drive Overlay: an optional OSD showing current track and read/write activity
+
+Images mounted from inside zip files are strictly read only. For regular files, you can force write protection via the menu or by changing the file's read-only attribute. Caution: Changing the write-protect option for a drive only takes effect the next time you mount an image.
+Use the supplied empty disks for saving or copying to. Saving to a mounted (and writeable) image is done seamlessly in the background, there is no need to open the F12 Menu to force a save.
+
+The G64/G71 formats can accurately represent over 90% of original copy-protected software. However, getting protected software to load can sometimes be tricky. Always mount write protected, as some devious protections try to format your disk if they detect a copy and others even require being write protected to load. If a game fails to load, try the following steps:
+* Use the standard C64 kernal (disable fast loaders).
+* Toggle between PAL and NTSC modes via menu.
+* Try alternate dumps of the disk (alts).
+* Be patient! Some titles take a very long time to load.
+* Try multiple times (some protections are unreliable even on original hardware).
+* If all else fails, experiment with the drive speed and drive wobble settings.
+
+Note: In some cases protected disk will not work yet, or fall outside the scope of what the G64/G71 formats can accurately capture.
 
 ### "Pure" 64 mode
 

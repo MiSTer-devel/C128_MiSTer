@@ -47,7 +47,7 @@ assign VGA_SCALER = 0;
 //                                      1         1         1
 // 6     7         8         9          0         1         2
 // 45678901234567890123456789012345 67890123456789012345678901234567
-// XXXXXXXXXXXX      XXXXXXX         XX     XXXXXXXXXXXXXXXXXXXXXXXX
+// XXXXXXXXXXXXXXXXXXXXXXXXX         XX     XXXXXXXXXXXXXXXXXXXXXXXX
 
 // bits assigned bottom up: X=identical options from C64 core, x=different use
 // bits assigned top down: X=C128 core specific options
@@ -57,6 +57,7 @@ localparam CONF_STR = {
    "C128;UART9600:2400;",
    "H7S0,D64G64D71G71D81T64,Mount #8                    ;",
    "H0S1,D64G64D71G71D81T64,Mount #9                    ;",
+   "O[77:76],Mount Write Protected,Off,#8,#9,#8 & #9;",
    "-;",
    "F2,PRGCRTREUTAP;",
    "hAdBR[61],Save cartridge;",
@@ -142,6 +143,8 @@ localparam CONF_STR = {
    "P3-;",
    "P3O[98:97],Parallel Cable,Auto,On,Off;",
 	"P3O[86:85],Drives OSD,Activity Only,If Mounted,Always,Off;",
+   "P3O[80:78],GCR Drive RPM,300.0,300.1,300.5,301.0,302.0,299.0,299.5,299.9;",
+   "P3O[81],GCR Drive Wobble,Off,On;",
    "P3-;",
    "P3R[6],Reset Disk Drives;",
 
@@ -1480,6 +1483,13 @@ wire [7:0] drive_track[2];
 wire [1:0] drive_we;
 
 wire par_on = (status[98:97] == 1);
+wire drive_readonly = img_readonly | (img_mounted[0] & status[76]) |
+                                      (img_mounted[1] & status[77]);
+wire clk_single;
+wire [1:0] drive_ddr_rd, drive_ddr_we, drive_ddr_busy, drive_ddr_ready;
+wire [1:0][28:0] drive_ddr_addr;
+wire [1:0][7:0] drive_ddr_burst;
+wire [1:0][63:0] drive_ddr_wdata;
 
 iec_drive iec_drive
 (
@@ -1502,8 +1512,10 @@ iec_drive iec_drive
 
    .img_mounted(img_mounted),
    .img_size(img_size),
-   .img_readonly(img_readonly),
+   .img_readonly(drive_readonly),
    .img_type(ioctl_index[9:6]),
+   .rpm(status[80:78]),
+   .wobble(status[81]),
 
    .led(drive_led),
    .disk_ready(disk_ready),
@@ -1525,6 +1537,11 @@ iec_drive iec_drive
    .sd_buff_dout(sd_buff_dout),
    .sd_buff_din(sd_buff_din),
    .sd_buff_wr(sd_buff_wr),
+
+   .clk_video(clk_single),
+   .ddr_rd(drive_ddr_rd), .ddr_we(drive_ddr_we), .ddr_addr(drive_ddr_addr),
+   .ddr_burst(drive_ddr_burst), .ddr_wdata(drive_ddr_wdata),
+   .ddr_busy(drive_ddr_busy), .ddr_ready(drive_ddr_ready), .ddr_data(DDRAM_DOUT),
 
    .out_track(drive_track),
    .out_we(drive_we),
@@ -1637,7 +1654,6 @@ iec_io iec_io_srq_n
 assign USER_OUT[3] = (reset_n & ~status[6]) | ~ext_iec_en;
 assign USER_OUT[5] = c64_iec_atn | ~ext_iec_en;
 
-wire clk_single;
 wire single_disable, single_field;
 wire [7:0] single_r, single_g, single_b;
 wire single_hs, single_vs, single_de, single_ce;
@@ -1659,6 +1675,24 @@ reg sbs_gamma_ce;
 // PLL configuration and phase reference, just as the VIC-only path does.
 assign CLK_VIDEO = clk_single;
 
+wire video_ddr_busy, video_ddr_ready, video_ddr_rd, video_ddr_we;
+wire [7:0] video_ddr_burst, video_ddr_be;
+wire [28:0] video_ddr_addr;
+wire [63:0] video_ddr_data;
+
+iec_ddram_arbiter ddram_arbiter (
+   .clk(clk_single),
+   .video_rd(video_ddr_rd), .video_we(video_ddr_we),
+   .video_addr(video_ddr_addr), .video_burst(video_ddr_burst), .video_be(video_ddr_be),
+   .video_data(video_ddr_data), .video_busy(video_ddr_busy), .video_ready(video_ddr_ready),
+   .drive_rd(drive_ddr_rd), .drive_we(drive_ddr_we), .drive_addr(drive_ddr_addr),
+   .drive_burst(drive_ddr_burst), .drive_data(drive_ddr_wdata),
+   .drive_busy(drive_ddr_busy), .drive_ready(drive_ddr_ready),
+   .ddr_busy(DDRAM_BUSY), .ddr_ready(DDRAM_DOUT_READY),
+   .ddr_rd(DDRAM_RD), .ddr_we(DDRAM_WE),
+   .ddr_addr(DDRAM_ADDR), .ddr_burst(DDRAM_BURSTCNT), .ddr_be(DDRAM_BE), .ddr_data(DDRAM_DIN)
+);
+
 video_side_by_side dual_video (
    .reset(RESET | !pll_locked),
    .clk_vic(clk_sys), .clk_video(clk_single), .clk_vdc(clk_vdc),
@@ -1667,10 +1701,10 @@ video_side_by_side dual_video (
    .vdc_pixel(vdcPixel), .palette(status[116:113]),
    .ce(sbs_ce), .hs(sbs_hs), .vs(sbs_vs), .hb(sbs_hb), .vb(sbs_vb),
    .rgb(sbs_rgb), .height(sbs_height),
-   .ddr_clk(DDRAM_CLK), .ddr_busy(DDRAM_BUSY), .ddr_burst(DDRAM_BURSTCNT),
-   .ddr_addr(DDRAM_ADDR), .ddr_din(DDRAM_DIN), .ddr_be(DDRAM_BE),
-   .ddr_rd(DDRAM_RD), .ddr_we(DDRAM_WE),
-   .ddr_dout(DDRAM_DOUT), .ddr_ready(DDRAM_DOUT_READY)
+   .ddr_clk(DDRAM_CLK), .ddr_busy(video_ddr_busy), .ddr_burst(video_ddr_burst),
+   .ddr_addr(video_ddr_addr), .ddr_din(video_ddr_data), .ddr_be(video_ddr_be),
+   .ddr_rd(video_ddr_rd), .ddr_we(video_ddr_we),
+   .ddr_dout(DDRAM_DOUT), .ddr_ready(video_ddr_ready)
 );
 
 assign sbs_overlay_rgb = ovl_color == 2'd1 ? 24'h00FF00 :

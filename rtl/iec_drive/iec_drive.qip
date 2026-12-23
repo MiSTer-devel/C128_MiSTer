@@ -1,4 +1,5 @@
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) iec_drive.sv       ]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) iec_ddram.sv        ]
 
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) c157x_multi.sv     ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) c157x_drv.sv       ]
