@@ -200,7 +200,7 @@ begin
 	page <= addr(15 downto 8);
 	commonPage <= page and commonPageMask;
 	cpuMask <= "00" when (reg_commonH = '1' and commonPage = commonPageMask) or (reg_commonL = '1' and commonPage = "00000000") else systemMask;
-	crBank <= "00" & reg_cr(7 downto 6) and cpuMask;
+	crBank <= "00" & (reg_cr(7 downto 6) and cpuMask);
 
 	vicBank <= reg_vicbank and systemMask;
 	iosel <= reg_cr(0);
@@ -212,7 +212,7 @@ begin
 		when "11" => rBank := reg_cr(5 downto 4);
 		when "10" => rBank := reg_cr(3 downto 2);
 		when "01" => rBank := reg_cr(1) & reg_cr(1);
-		when "00" => rBank := "11"; -- RAM
+		when others => rBank := "11"; -- RAM
 		end case;
 
 		cpuBank <= crBank(1 downto 0);
