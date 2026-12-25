@@ -277,6 +277,7 @@ always @(posedge clk_sys) begin
    reg do_erase = 1;
 
    reset_n <= ~|reset_counter;
+   force_erase <= 0;
 
    if (RESET | status[0] | status[17] | status[123] | buttons[1] | !pll_locked | !rom_loaded) begin
       if(RESET) do_erase <= 1;
@@ -292,7 +293,7 @@ always @(posedge clk_sys) begin
       reset_counter <= 255;
    end
    else if ((ioctl_download || inj_meminit) & ~reset_wait);
-   else if (erasing) force_erase <= 0;
+   else if (erasing);
    else if (!reset_counter) begin
       do_erase <= 0;
       // C64: wait for $FFCF CHRIN
@@ -433,7 +434,8 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2), .BLKSZ(1)) hps_io
    .ioctl_upload(ioctl_upload),
    .ioctl_din(ioctl_din),
    .ioctl_rd(ioctl_rd),
-   .ioctl_wait(ioctl_req_wr|ioctl_req_rd|reset_wait|prg_reset),
+   // The RAM clear uses the same address counter and write request as file transfers.
+   .ioctl_wait(ioctl_req_wr|ioctl_req_rd|reset_wait|prg_reset|force_erase|erasing),
 
    .info_req(info_req),
    .info(info)
