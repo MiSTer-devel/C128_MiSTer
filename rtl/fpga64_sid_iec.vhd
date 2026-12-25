@@ -388,7 +388,10 @@ signal tAddr        : unsigned(15 downto 0);
 signal cpuBank      : unsigned(1 downto 0);
 signal vicBank      : unsigned(1 downto 0);
 signal colorA10     : std_logic;
-signal io_ultimax  : std_logic;
+signal io_game      : std_logic;
+signal io_exrom     : std_logic;
+signal exrom_line   : std_logic;
+signal game_line    : std_logic;
 signal mmu_exrom    : std_logic;
 signal mmu_game     : std_logic;
 signal mmu_c128_n   : std_logic;
@@ -620,6 +623,12 @@ enableMmu <= '1' when
              (turbo_std = '1' and turbo_state = '1' and sysCycle = CYCLE_CPU8) or
              (turbo_std = '0' and cpu_cyc = '1') else '0';
 
+-- The cartridge and MMU can each pull the shared lines low.
+io_game <= game and mmu_game;
+io_exrom <= exrom and mmu_exrom;
+game_line <= io_game and not force_ultimax;
+exrom_line <= (exrom or force_ultimax) and mmu_exrom;
+
 mmu: entity work.mmu8722
 port map (
    clk => clk32,
@@ -645,12 +654,10 @@ port map (
 
    d4080i => d4080_sel,
 
-   force_ultimax => force_ultimax,
-   io_ultimax => io_ultimax,
-   exromi => exrom,
+   exromi => exrom_line,
    exromo => mmu_exrom,
 
-   gamei => game,
+   gamei => game_line,
    gameo => mmu_game,
 
    fsdiro => fsdir_n,
@@ -688,9 +695,10 @@ port map (
    vicBank => vicBank,
    cpslk_sense => cpslk_sense_cpu,
 
-   io_ultimax => io_ultimax,
-   game => mmu_game,
-   exrom => mmu_exrom,
+   io_game => io_game,
+   io_exrom => io_exrom,
+   game => game_line,
+   exrom => exrom_line,
    io_rom => io_rom,
    io_ext => io_ext or sid_sel_r,
    io_data => io_data_i,
@@ -1351,8 +1359,8 @@ dma_din   <= cpuDi;
 c128_n <= mmu_c128_n;
 z80_n  <= not cpuBusAkT80_n;
 
-exrom_mmu <= mmu_exrom;
-game_mmu  <= mmu_game;
+exrom_mmu <= exrom_line;
+game_mmu  <= game_line;
 
 -- -----------------------------------------------------------------------
 -- Keyboard

@@ -33,8 +33,6 @@ entity mmu8722 is
 		-- 6529 style bidir pins
 		d4080i: in std_logic := '1';
 		d4080o: out std_logic;
-		force_ultimax: in std_logic;
-		io_ultimax: out std_logic;
 		exromi: in std_logic := '1';
 		exromo: out std_logic;
 		gamei: in std_logic := '1';
@@ -84,8 +82,6 @@ architecture rtl of mmu8722 is
 	signal reg_p1l : unsigned(7 downto 0) := X"01";
 
 	signal fsdir : std_logic;
-	signal exrom : std_logic;
-	signal game : std_logic;
 	signal d4080 : std_logic;
 
 	signal page: unsigned(15 downto 8);
@@ -173,13 +169,8 @@ begin
 -- -----------------------------------------------------------------------
 	d4080 <= d4080i and reg_d4080;
 	d4080o <= d4080;
-	-- Kingsoft can only force Ultimax at $E000-$FFFF. A CPU $Dxxx
-	-- access can map to page zero or one, but never into that range.
-	io_ultimax <= (exromi and reg_exrom) and not (gamei and reg_game);
-	game <= gamei and reg_game and not force_ultimax;
-	gameo <= game;
-	exrom <= (exromi or force_ultimax) and reg_exrom;
-	exromo <= exrom;
+	gameo <= reg_game;
+	exromo <= reg_exrom;
 	fsdir <= fsdiri and reg_fsdir;
 	fsdiro <= fsdir;
 
@@ -263,7 +254,7 @@ begin
 				when X"02" => do <= reg_pcr(1);
 				when X"03" => do <= reg_pcr(2);
 				when X"04" => do <= reg_pcr(3);
-				when X"05" => do <= d4080 & reg_os & exrom & game & fsdir & "11" & reg_cpu;
+				when X"05" => do <= d4080 & reg_os & exromi & gamei & fsdir & "11" & reg_cpu;
 				when X"06" => do <= reg_vicbank & reg_unused06 & reg_commonH & reg_commonL & reg_commonSz;
 				when X"07" => do <= reg_p0l;
 				when X"08" => do <= "1111" & reg_p0h;

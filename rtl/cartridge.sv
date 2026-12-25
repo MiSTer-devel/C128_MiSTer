@@ -34,7 +34,7 @@ module cartridge
 	input             cart_boot,
 	input       [4:0] cart_bank_int,       // Internal function ROM bank number (MegaBit128)
 
-	output reg        force_ultimax,   // Only $E000-$FFFF. MMU I/O decode bypasses this override.
+	output reg        force_ultimax,   // Only $E000-$FFFF. C64 I/O decode bypasses this override.
 	output            exrom,					// exrom line output (from cartridge)
 	input             exrom_in,				// exrom line input (to cartridge)
 	output            game,						// game line output (from cartridge)
@@ -1003,6 +1003,7 @@ always begin
 						IO_data = (!addr_in[7:1]) ? {bank_hi[2], reu_map, 1'b0, bank_hi[1:0], 1'b0, allow_bank, 1'b0} : 8'h00;
 					end
 				54: if(rom_kbb && addr_in[15:13] == 3'b111 && !mem_write) begin
+						// C64 I/O decode in fpga64_buslogic relies on this override being limited to $E000-$FFFF.
 						force_ultimax = 1;
 						addr_out[24:13] = get_bank(2, 0, 0);
 					end
