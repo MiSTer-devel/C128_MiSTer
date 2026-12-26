@@ -93,7 +93,11 @@ wire displayStart = endCol && col==7;
 wire half1End     = endCol && col==(reg_ht/2)-1;
 wire half2Start   = newCol && col==reg_ht/2;
 wire hSyncStart   = endCol && col==hp;
-wire vSyncStartF1 = endCol && col==(hp + (reg_ht>>1) - 1) % reg_ht;
+// Size the half-line offset explicitly to avoid a 32-bit divider.
+// HT=0 has no field-one sync position. HT=1 always selects column zero.
+wire [8:0] fieldOffset = {1'b0, hp} + {2'b0, reg_ht[7:1]} - 9'd1;
+wire [8:0] fieldColumn = fieldOffset % (reg_ht == 0 ? 9'd1 : {1'b0, reg_ht});
+wire vSyncStartF1 = endCol && reg_ht != 0 && {1'b0, col} == fieldColumn;
 wire lineEnd      = endCol && col==reg_ht;
 
 reg  updateBlink;
