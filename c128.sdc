@@ -29,9 +29,3 @@ if {$video_clocks_available} {
           $::quartus(nameofexecutable) eq "quartus_sta"} {
    error "The reconfigurable core video or VDC video clock was not found"
 }
-
-set_false_path -from {emu|fpga64|reset}
-set_false_path -from {emu|fpga64|reset_t80}
-
-set_false_path -from {emu|fpga64|Keyboard|*}
-set_false_path -to   {emu|fpga64|Keyboard|*}
