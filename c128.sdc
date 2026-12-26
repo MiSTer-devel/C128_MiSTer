@@ -29,3 +29,22 @@ if {$video_clocks_available} {
           $::quartus(nameofexecutable) eq "quartus_sta"} {
    error "The reconfigurable core video or VDC video clock was not found"
 }
+
+# Net delay constraints still apply between asynchronous clock groups.
+# Bound the direct crossings for the bundled request and fixed response sample.
+set vdc_req_src [get_registers -nowarn {emu|fpga64|vdcReq}]
+set vdc_req_dst [get_registers -nowarn {emu|fpga64|vdcReqMeta}]
+set vdc_cmd_src [get_registers -nowarn {emu|fpga64|vdcSelect emu|fpga64|vdcWe emu|fpga64|vdcRs emu|fpga64|vdcWriteData[*]}]
+set vdc_cmd_dst [get_registers -nowarn {emu|fpga64|vdcBusSelect emu|fpga64|vdcBusWe emu|fpga64|vdcBusRs emu|fpga64|vdcBusData[*]}]
+set vdc_rsp_src [get_registers -nowarn {emu|fpga64|vdc|db_out[*]}]
+set vdc_rsp_dst [get_registers -nowarn {emu|fpga64|vdcData[*]}]
+if {[get_collection_size $vdc_req_src] == 1 && [get_collection_size $vdc_req_dst] == 1 &&
+    [get_collection_size $vdc_cmd_src] == 11 && [get_collection_size $vdc_cmd_dst] == 11 &&
+    [get_collection_size $vdc_rsp_src] == 8 && [get_collection_size $vdc_rsp_dst] == 8} {
+   set_net_delay -max 4.0 -from $vdc_req_src -to $vdc_req_dst
+   set_net_delay -max 8.0 -from $vdc_cmd_src -to $vdc_cmd_dst
+   set_net_delay -max 4.0 -from $vdc_rsp_src -to $vdc_rsp_dst
+} elseif {[info exists ::quartus(nameofexecutable)] &&
+          $::quartus(nameofexecutable) eq "quartus_sta"} {
+   error "The VDC bus crossing registers were not found"
+}

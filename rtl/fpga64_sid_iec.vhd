@@ -238,6 +238,7 @@ signal sysEnable    : std_logic;
 signal rfsh_cycle   : unsigned(1 downto 0);
 
 signal dma_active   : std_logic;
+signal dma_grant    : std_logic;
 
 signal phi0_cpu     : std_logic;
 signal cpuCycle     : std_logic;
@@ -258,8 +259,21 @@ signal cpuBusAkT80_n: std_logic;
 
 signal enableMmu    : std_logic;
 signal enableVic    : std_logic;
-signal enableVdc    : std_logic;
-signal enableVdc_sl : std_logic_vector(1 downto 0);
+signal vdcReq       : std_logic := '0';
+signal vdcReqMeta   : std_logic := '0';
+signal vdcReqSync   : std_logic := '0';
+signal vdcReqSeen   : std_logic := '0';
+signal vdcBusEnable : std_logic;
+signal vdcLateRequest : std_logic;
+signal vdcLateCycle : std_logic := '0';
+signal vdcSelect    : std_logic := '0';
+signal vdcWe        : std_logic;
+signal vdcRs        : std_logic;
+signal vdcWriteData : unsigned(7 downto 0);
+signal vdcBusSelect : std_logic;
+signal vdcBusWe     : std_logic;
+signal vdcBusRs     : std_logic;
+signal vdcBusData   : unsigned(7 downto 0);
 signal enablePixel  : std_logic;
 signal enableSid    : std_logic;
 signal enable8502   : std_logic;
@@ -372,6 +386,7 @@ signal vicKo        : unsigned(2 downto 0);
 -- VDC signals
 signal vdcRGBI      : unsigned(3 downto 0);
 signal vdcData      : unsigned(7 downto 0);
+signal vdcReadData  : unsigned(7 downto 0);
 
 -- SID signals
 signal sid_do       : unsigned(7 downto 0);
@@ -911,15 +926,31 @@ end process;
 -- VDC 80-col video display controller
 -- -----------------------------------------------------------------------
 
+-- DMA and the first resumed 8502 cycle present the payload at CPU4.
+vdcLateRequest <= dma_grant or (dma_active and not dma_req and cpuActT65);
+
 process(clk32)
 begin
    if rising_edge(clk32) then
-      if sysCycle = CYCLE_CPU0 and cs_enable = '1' then
-         enableVdc <= '1';
+      if sysCycle = CYCLE_CPU3 then
+         vdcLateCycle <= vdcLateRequest;
       end if;
 
-      if enableVdc_sl(0) = '1' then
-         enableVdc <= '0';
+      if reset = '0' then
+         if sysCycle = CYCLE_CPU0 and dma_active = '0' and dma_req = '0' and cs_enable = '1' and cs_vdc = '1' then
+            vdcReq <= not vdcReq;
+            vdcSelect <= '1';
+            vdcWe <= cpuWe;
+            vdcRs <= tAddr(0);
+            vdcWriteData <= cpuDo;
+         elsif sysCycle = CYCLE_CPU3 and vdcLateRequest = '1' then
+            vdcReq <= not vdcReq;
+         elsif sysCycle = CYCLE_CPU4 and vdcLateCycle = '1' then
+            vdcSelect <= cs_vdc and (dma_active or cs_enable);
+            vdcWe <= cpuWe;
+            vdcRs <= tAddr(0);
+            vdcWriteData <= cpuDo;
+         end if;
       end if;
    end if;
 end process;
@@ -927,7 +958,34 @@ end process;
 process(clk_vdc)
 begin
    if rising_edge(clk_vdc) then
-      enableVdc_sl <= enableVdc_sl(0) & enableVdc;
+      vdcReqMeta <= vdcReq;
+      vdcReqSync <= vdcReqMeta;
+      vdcReqSeen <= vdcReqSync;
+   end if;
+end process;
+
+vdcBusEnable <= vdcReqSync xor vdcReqSeen;
+
+process(clk_vdc)
+begin
+   if falling_edge(clk_vdc) then
+      if vdcBusEnable = '1' then
+         vdcBusSelect <= vdcSelect;
+         vdcBusWe <= vdcWe;
+         vdcBusRs <= vdcRs;
+         vdcBusData <= vdcWriteData;
+      end if;
+   end if;
+end process;
+
+-- The VDC holds its response. Sample it half a sys clock before the bus deadline.
+process(clk32)
+begin
+   if falling_edge(clk32) then
+      if (sysCycle = CYCLE_CPU4 and dma_active = '0' and vdcLateCycle = '0') or
+         (sysCycle = CYCLE_CPU7 and vdcLateCycle = '1') then
+         vdcData <= vdcReadData;
+      end if;
    end if;
 end process;
 
@@ -945,12 +1003,12 @@ port map (
    reset => reset,
    init => '0',
 
-   enableBus => enableVdc_sl(0) and not enableVdc_sl(1),
-   cs => cs_vdc,
-   we => cpuWe,
-   rs => tAddr(0),
-   db_in => cpuDo,
-   db_out => vdcData,
+   enableBus => vdcBusEnable,
+   cs => vdcBusSelect,
+   we => vdcBusWe,
+   rs => vdcBusRs,
+   db_in => vdcBusData,
+   db_out => vdcReadData,
 
    lp_n => cia1_pbi(4),
 
@@ -1314,12 +1372,14 @@ begin
    end if;
 end process;
 
+dma_grant <= dma_req and (baLoc or ba_dma);
+
 process(clk32)
 begin
    if rising_edge(clk32) then
       if sysCycle = CYCLE_CPU3 then
          dma_active <= dma_req;
-         dma_cycle  <= dma_req and (baLoc or ba_dma);
+         dma_cycle  <= dma_grant;
       end if;
 
       if sysCycle = CYCLE_CPU7 then
