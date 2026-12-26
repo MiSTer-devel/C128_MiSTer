@@ -260,6 +260,7 @@ signal cpuBusAkT80_n: std_logic;
 signal enableMmu    : std_logic;
 signal enableVic    : std_logic;
 signal vdcReq       : std_logic := '0';
+signal reset_vdc_sl, lp_n_vdc_sl : std_logic_vector(1 downto 0) := "11";
 signal vdcReqMeta   : std_logic := '0';
 signal vdcReqSync   : std_logic := '0';
 signal vdcReqSeen   : std_logic := '0';
@@ -958,6 +959,8 @@ end process;
 process(clk_vdc)
 begin
    if rising_edge(clk_vdc) then
+      reset_vdc_sl <= reset_vdc_sl(0) & reset;
+      lp_n_vdc_sl <= lp_n_vdc_sl(0) & cia1_pbi(4);
       vdcReqMeta <= vdcReq;
       vdcReqSync <= vdcReqMeta;
       vdcReqSeen <= vdcReqSync;
@@ -1000,7 +1003,7 @@ port map (
    debug => vdcDebug,
 
    clk => clk_vdc,
-   reset => reset,
+   reset => reset_vdc_sl(1),
    init => '0',
 
    enableBus => vdcBusEnable,
@@ -1010,7 +1013,7 @@ port map (
    db_in => vdcBusData,
    db_out => vdcReadData,
 
-   lp_n => cia1_pbi(4),
+   lp_n => lp_n_vdc_sl(1),
 
    hsync => vdcHsync,
    vsync => vdcVsync,
