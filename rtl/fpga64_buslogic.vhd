@@ -265,7 +265,7 @@ begin
 		cs_romFHLoc <= '0'; -- internal function rom H
 		cs_UMAXromHLoc <= '0'; -- Ultimax flag for the VIC access - LCA
 
-		if cpuHasBus = '1' or c128dma = '1' then
+		if cpuHasBus = '1' then
 			-- CPU or C128 DMA
 			if c128dma = '0' then
 				currentAddr <= cpuBank & tAddr;
