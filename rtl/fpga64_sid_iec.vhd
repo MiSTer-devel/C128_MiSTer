@@ -50,6 +50,7 @@ generic (
 );
 port(
    clk32       : in  std_logic;
+   pll_locked  : in  std_logic;
    clk_vdc     : in  std_logic;
    reset_n     : in  std_logic;
 
@@ -135,6 +136,10 @@ port(
    -- dma access
    dma_req     : in  std_logic := '0';
    dma_cycle   : out std_logic;
+   dma_blocked : out std_logic;
+   dma_late_ba : out std_logic;
+   dma_final_write : in std_logic;
+   reu_cpu_cycle : out std_logic;
    dma_addr    : in  unsigned(15 downto 0) := (others => '0');
    dma_dout    : in  unsigned(7 downto 0) := (others => '0');
    dma_din     : out unsigned(7 downto 0);
@@ -222,10 +227,10 @@ end fpga64_sid_iec;
 architecture rtl of fpga64_sid_iec is
 -- System state machine
 type sysCycleDef is (
-   CYCLE_EXT0, CYCLE_EXT1, CYCLE_EXT2, CYCLE_EXT3,  -- MiSTer external I/O
+   CYCLE_EXT0, CYCLE_EXT1, CYCLE_EXT2, CYCLE_EXT3,  -- REU RAM or external I/O
    CYCLE_VIC0, CYCLE_VIC1, CYCLE_VIC2, CYCLE_VIC3,  -- VIC
    CYCLE_EXT4, CYCLE_EXT5, CYCLE_EXT6, CYCLE_EXT7,  -- MiSTer external I/O
-   CYCLE_DMA0, CYCLE_DMA1, CYCLE_DMA2, CYCLE_DMA3,  -- DMA (REU)
+   CYCLE_DMA0, CYCLE_DMA1, CYCLE_DMA2, CYCLE_DMA3,  -- DMA host phase
    CYCLE_CPU0, CYCLE_CPU1, CYCLE_CPU2, CYCLE_CPU3,  -- 8502 x4, Z80 normal
    CYCLE_CPU4, CYCLE_CPU5, CYCLE_CPU6, CYCLE_CPU7,  -- 8502 normal, Z80 normal, VIC badline
    CYCLE_CPU8, CYCLE_CPU9, CYCLE_CPUA, CYCLE_CPUB,  -- 8502 x3, Z80 x2
@@ -233,12 +238,18 @@ type sysCycleDef is (
 );
 
 signal sysCycle     : sysCycleDef := sysCycleDef'low;
+signal lock_sync    : std_logic_vector(1 downto 0) := (others => '0');
+signal started      : std_logic := '0';
 signal preCycle     : sysCycleDef := sysCycleDef'low;
 signal sysEnable    : std_logic;
 signal rfsh_cycle   : unsigned(1 downto 0);
 
-signal dma_active   : std_logic;
-signal dma_grant    : std_logic;
+signal dma_pending  : std_logic := '0';
+signal dma_active   : std_logic := '0';
+signal reu_slot     : std_logic := '0';
+signal shadow_read  : std_logic;
+signal dma_shadow   : unsigned(7 downto 0);
+signal dma_grant    : std_logic := '0';
 
 signal phi0_cpu     : std_logic;
 signal cpuCycle     : std_logic;
@@ -247,6 +258,7 @@ signal cpuHasBus    : std_logic;
 
 signal baLoc        : std_logic;
 signal ba_dma       : std_logic;
+signal ba_write_ok  : std_logic;
 signal aec          : std_logic;
 signal vicRefresh   : std_logic;
 
@@ -265,7 +277,6 @@ signal vdcReqMeta   : std_logic := '0';
 signal vdcReqSync   : std_logic := '0';
 signal vdcReqSeen   : std_logic := '0';
 signal vdcBusEnable : std_logic;
-signal vdcLateRequest : std_logic;
 signal vdcLateCycle : std_logic := '0';
 signal vdcSelect    : std_logic := '0';
 signal vdcWe        : std_logic;
@@ -541,9 +552,12 @@ begin
 -- Local signal to outside world
 -- -----------------------------------------------------------------------
 
-io_cycle <= '1' when
-   (sysCycle >= CYCLE_EXT0 and sysCycle <= CYCLE_EXT3) or
-   (sysCycle >= CYCLE_EXT4 and sysCycle <= CYCLE_EXT7 and rfsh_cycle /= "00")  else '0';
+-- One start strobe per SDRAM slot, including adjacent EXT4 and DMA0.
+shadow_read <= dma_active and not dma_grant;
+io_cycle <= '1' when sysEnable = '1' and (
+   (sysCycle = CYCLE_EXT0 and reu_slot = '0') or
+   (sysCycle = CYCLE_EXT4 and rfsh_cycle /= "00") or
+   (sysCycle = CYCLE_DMA0 and shadow_read = '0')) else '0';
 
 -- -----------------------------------------------------------------------
 -- System state machine, controls bus accesses
@@ -556,18 +570,30 @@ pause_out <= not sysEnable;
 process(clk32)
 begin
    if rising_edge(clk32) then
-      preCycle <= sysCycleDef'succ(preCycle);
-      if preCycle = sysCycleDef'high then
+      -- The boot ROM download needs I/O slots while reset_n is still low.
+      -- Start the one-hot scheduler only after the PLLs have locked.
+      lock_sync <= lock_sync(0) & pll_locked;
+      if started = '0' then
+         started <= lock_sync(1);
          preCycle <= sysCycleDef'low;
-         if sysEnable = '1' then
-            rfsh_cycle <= rfsh_cycle + 1;
+         rfsh_cycle <= "00";
+         sysEnable <= '0';
+         refresh <= '0';
+      else
+         if preCycle = sysCycleDef'high then
+            preCycle <= sysCycleDef'low;
+            if sysEnable = '1' then
+               rfsh_cycle <= rfsh_cycle + 1;
+            end if;
+         else
+            preCycle <= sysCycleDef'succ(preCycle);
          end if;
-      end if;
 
-      refresh <= '0';
-      if preCycle = sysCycleDef'pred(CYCLE_EXT4) and rfsh_cycle = "00" then
-         sysEnable <= not pause;
-         refresh <= '1';
+         refresh <= '0';
+         if preCycle = sysCycleDef'pred(CYCLE_EXT4) and rfsh_cycle = "00" then
+            sysEnable <= not pause;
+            refresh <= '1';
+         end if;
       end if;
    end if;
 end process;
@@ -636,7 +662,7 @@ port map (
 -- -----------------------------------------------------------------------
 enableMmu <= '1' when
              (turbo_std = '1' and sysCycle = CYCLE_CPU0) or
-             (turbo_std = '1' and turbo_state = '1' and sysCycle = CYCLE_CPU8) or
+             (turbo_std = '1' and turbo_state = '1' and sysCycle = CYCLE_CPU8 and dma_pending = '0') or
              (turbo_std = '0' and cpu_cyc = '1') else '0';
 
 -- The cartridge and MMU can each pull the shared lines low.
@@ -767,7 +793,8 @@ port map (
 IOE <= ioe_i and cs_enable and vicCycle;
 IOF <= iof_i and cs_enable and vicCycle;
 cs_io <= cs_vic or cs_sid or cs_mmuL or cs_vdc or io7_i or cs_color or cs_cia1 or cs_cia2 or ioe_i or iof_i;
-cs_enable <= io_enable and (baLoc or cpuWe or not cpuActT65);
+cs_enable <= dma_grant when dma_active = '1' else
+             io_enable and (baLoc or cpuWe or not cpuActT65);
 
 process(clk32)
 begin
@@ -805,6 +832,7 @@ port map (
    baSync => '0',
    ba => baLoc,
    ba_dma => ba_dma,
+   ba_write_ok => ba_write_ok,
 
    mode6569 => not ntscMode,
    mode6567old => '0',
@@ -927,27 +955,25 @@ end process;
 -- VDC 80-col video display controller
 -- -----------------------------------------------------------------------
 
--- DMA and the first resumed 8502 cycle present the payload at CPU4.
-vdcLateRequest <= dma_grant or (dma_active and not dma_req and cpuActT65);
-
+-- Only granted DMA uses the late VDC path. CPU ownership is settled before CPU0.
 process(clk32)
 begin
    if rising_edge(clk32) then
       if sysCycle = CYCLE_CPU3 then
-         vdcLateCycle <= vdcLateRequest;
+         vdcLateCycle <= dma_grant;
       end if;
 
       if reset = '0' then
-         if sysCycle = CYCLE_CPU0 and dma_active = '0' and dma_req = '0' and cs_enable = '1' and cs_vdc = '1' then
+         if sysCycle = CYCLE_CPU0 and dma_active = '0' and cs_enable = '1' and cs_vdc = '1' then
             vdcReq <= not vdcReq;
             vdcSelect <= '1';
             vdcWe <= cpuWe;
             vdcRs <= tAddr(0);
             vdcWriteData <= cpuDo;
-         elsif sysCycle = CYCLE_CPU3 and vdcLateRequest = '1' then
+         elsif sysCycle = CYCLE_CPU3 and dma_grant = '1' then
             vdcReq <= not vdcReq;
          elsif sysCycle = CYCLE_CPU4 and vdcLateCycle = '1' then
-            vdcSelect <= cs_vdc and (dma_active or cs_enable);
+            vdcSelect <= cs_vdc;
             vdcWe <= cpuWe;
             vdcRs <= tAddr(0);
             vdcWriteData <= cpuDo;
@@ -1279,19 +1305,21 @@ turbo_std <= not (turbo_mode(1) or turbo_mode(0));
 ramDout <= cpuDo;
 ramAddr <= systemAddr;
 ramWE   <= systemWe;
-ramCE   <= cs_ram when
+-- Sample the underlying RAM for a read that loses I/O selection to VIC DMA.
+ramCE   <= '1' when sysCycle = CYCLE_DMA0 and shadow_read = '1' else
+           cs_ram when
            sysCycle = CYCLE_VIC0 or
            (aec = '1' and sysCycle = CYCLE_CPU4) or
            cpu_cyc = '1' else '0';
 
 t65_cyc <= (not t65_cyc_s) when
-           (sysCycle = CYCLE_CPU0 and t65_turbo_m(0) = '1' and cs_ram = '1') or
+           (sysCycle = CYCLE_CPU0 and t65_turbo_m(0) = '1' and dma_pending = '0' and cs_ram = '1') or
            (sysCycle = CYCLE_CPU4 and (io_enable = '1' or cs_ram = '1')) or
-           (sysCycle = CYCLE_CPU8 and t65_turbo_m(1) = '1' and cs_ram = '1') or
-           (sysCycle = CYCLE_CPUC and t65_turbo_m(2) = '1' and ((turbo_std = '1' and aec = '0' and vicRefresh = '0') or (turbo_std = '0' and cs_ram = '1'))) else '0';
+           (sysCycle = CYCLE_CPU8 and t65_turbo_m(1) = '1' and dma_pending = '0' and cs_ram = '1') or
+           (sysCycle = CYCLE_CPUC and t65_turbo_m(2) = '1' and dma_pending = '0' and ((turbo_std = '1' and aec = '0' and vicRefresh = '0') or (turbo_std = '0' and cs_ram = '1'))) else '0';
 t80_cyc <= (not t80_cyc_s) when
            (sysCycle = CYCLE_CPU0 and (io_enable = '1' or cs_ram = '1')) or
-           (sysCycle = CYCLE_CPU8 and t80_turbo_m = '1' and cs_ram = '1') else '0';
+           (sysCycle = CYCLE_CPU8 and t80_turbo_m = '1' and dma_pending = '0' and cs_ram = '1') else '0';
 cpu_cyc <= '1' when
            (cpuactT65 = '1' and t65_cyc = '1') or
            (cpuactT65 = '0' and t80_cyc = '1') else '0';
@@ -1375,21 +1403,49 @@ begin
    end if;
 end process;
 
-dma_grant <= dma_req and (baLoc or ba_dma);
+-- Qualify the FF00 trigger with a real CPU slot. The next write in a
+-- read-modify-write instruction runs internally after the REU takes the bus.
+reu_cpu_cycle <= cpu_cyc and not dma_active;
+-- Pause holds the scheduler at EXT4. Resume the same grant without
+-- counting the frozen clocks as host cycles in the REU.
+dma_cycle <= dma_grant and sysEnable;
+dma_blocked <= dma_active and not dma_grant when sysCycle = CYCLE_CPU7 else '0';
 
 process(clk32)
 begin
    if rising_edge(clk32) then
-      if sysCycle = CYCLE_CPU3 then
-         dma_active <= dma_req;
-         dma_cycle  <= dma_grant;
+      -- Keep the external SDRAM owner stable for the entire four-clock slot.
+      if sysCycle = CYCLE_CPUF then
+         reu_slot <= dma_req;
       end if;
 
-      if sysCycle = CYCLE_CPU7 then
-         dma_cycle <= '0';
+      case sysCycle is
+         when CYCLE_EXT1 | CYCLE_EXT5 =>
+            if dma_req = '0' then
+               dma_active <= '0';
+               dma_pending <= '0';
+            elsif sysCycle = CYCLE_EXT1 and reu_slot = '1' and
+                  (baLoc = '1' or ba_dma = '1' or cpuWe_T65 = '1') then
+               dma_active <= '1';
+               dma_pending <= '0';
+            end if;
+         when CYCLE_CPU3 | CYCLE_CPU7 | CYCLE_CPUB | CYCLE_CPUF =>
+            dma_pending <= dma_req and not dma_active;
+         when others => null;
+      end case;
+
+      -- RAM data is ready before phi rises. Hold the grant for the whole high phase.
+      if sysCycle = CYCLE_VIC3 then
+         -- The last SWAP write can finish during BA warning, before AEC falls.
+         dma_grant <= dma_active and dma_req and (baLoc or (dma_final_write and ba_write_ok));
+         dma_late_ba <= ba_dma;
+      elsif sysCycle = CYCLE_DMA3 then
+         dma_shadow <= ramDin;
+      elsif sysCycle = CYCLE_CPU7 then
+         dma_grant <= '0';
 
          if dma_active = '1' then
-            t65_turbo_m <= turbo_state & "00";
+            t65_turbo_m <= "000";
             t80_turbo_m <= '0';
          elsif dma_active = '0' then
             case turbo_mode(1 downto 0) is
@@ -1416,8 +1472,9 @@ cpuWe   <= dma_we      when dma_active = '1' else
            cpuWe_T65   when cpuActT65 = '1' else
            cpuWe_T80;
 
-ext_cycle <= '1' when (sysCycle >= CYCLE_DMA0 and sysCycle <= CYCLE_DMA3) else '0';
-dma_din   <= cpuDi;
+-- Borrow the first external slot during DMA. EXT4..7 still serve I/O and refresh.
+ext_cycle <= reu_slot when sysCycle >= CYCLE_EXT0 and sysCycle <= CYCLE_EXT3 else '0';
+dma_din   <= cpuDi when dma_grant = '1' else dma_shadow;
 
 c128_n <= mmu_c128_n;
 z80_n  <= not cpuBusAkT80_n;

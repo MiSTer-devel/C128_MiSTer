@@ -916,7 +916,7 @@ ez_rom ez_rom
 );
 
 wire [24:0] ezmem_addr = {5'(CRT_ADDR>>20), ezrom_addr[19] ? hibanks[ezrom_addr[18:13]] : lobanks[ezrom_addr[18:13]], ezrom_addr[12:0]};
-wire        ezmem_we   = ezrom_we & (romH ? hibanks_map[ezrom_addr[18:13]] : lobanks_map[ezrom_addr[18:13]]);
+wire        ezmem_we   = ezrom_we & (ezrom_addr[19] ? hibanks_map[ezrom_addr[18:13]] : lobanks_map[ezrom_addr[18:13]]);
 
 assign mem_addr = (ezmem_oe) ? ezmem_addr : addr_out;
 assign mem_out  = (ezmem_oe) ?  ezmem_out : data_in;
@@ -930,7 +930,7 @@ assign data_out = (ezdq_oe & (romH|romL)) ? ezdq_out : mem_in;
 wire cs_ioe = IOE && (mem_write ? IOE_wr_ena : IOE_ena);
 wire cs_iof = IOF && (mem_write ? IOF_wr_ena : IOF_ena);
 
-assign mem_ce_out = mem_ce | (cs_ioe & stb_ioe) | (cs_iof & stb_iof);
+assign mem_ce_out = ezrom_ce | mem_ce | (cs_ioe & stb_ioe) | (cs_iof & stb_iof);
 
 //RAM banks are mapped to 0x040000 (64K max)
 //CRT/EFR banks are mapped to 0x200000 (2MB max)
@@ -953,7 +953,7 @@ always begin
 	data_floating = 0;
 
 	//prohibit to write in ultimax mode into underlaying (actually non-existent) RAM
-	mem_write_out = (~(((romL & ~romL_we) | (romH & ~romH_we)) & exrom_overide & ~game_overide) & mem_write) | ezmem_we;
+	mem_write_out = (~(((romL & ~romL_we) | (romH & ~romH_we)) & exrom_overide & ~game_overide) & mem_write);
 	addr_out = {7'(RAM_ADDR>>18), addr_in};
 
 	if(reset_n) begin
@@ -1010,6 +1010,7 @@ always begin
 				default:;
 			endcase
 	end
+	if (ezmem_oe) mem_write_out = ezmem_we;
 end
 
 endmodule

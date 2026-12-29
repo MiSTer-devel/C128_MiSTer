@@ -38,6 +38,7 @@ entity video_vicii_656x is
 		baSync : in std_logic;
 		ba: out std_logic;
 		ba_dma : out std_logic;
+		ba_write_ok : out std_logic;
 
 		mode6569 : in std_logic; -- PAL 63 cycles and 312 lines
 		mode6567old : in std_logic; -- old NTSC 64 cycles and 262 line
@@ -128,7 +129,6 @@ architecture rtl of video_vicii_656x is
 	signal baSprite15 : std_logic;
 	signal baSprite26 : std_logic;
 	signal baSprite37 : std_logic;
-	signal baSpriteLast : std_logic;
 
 -- Memory refresh cycles
    signal refresh : std_logic;
@@ -782,11 +782,9 @@ vicStateMachine: process(clk)
 				end if;
 				if vicCycle = cycleIdle2 or vicCycle = cycleRefresh1 then
 					baSprite37 <= '1';
-					baSpriteLast <= baSpriteLast and baSprite37;
 				end if;
 				if vicCycle = cycleRefresh3 then
 					baSprite37 <= '1';
-					baSpriteLast <= '1';
 				end if;
 
 				if MDMA_next(0) and
@@ -818,7 +816,10 @@ vicStateMachine: process(clk)
 		end if;
 	end process;
 	baLoc <= baChars and baSprite04 and baSprite15 and baSprite26 and baSprite37;
-	ba_dma <= '1' when (baSpriteLast = '0' or vicCycle = cycleRefresh3) and badLine else '0';
+	-- At VIC3 the counter is about to advance. The fourth low cycle belongs to the VIC.
+	ba_write_ok <= '1' when baCnt < 3 else '0';
+	-- Sprite 0 can start DMA too late for the REU to cancel its read.
+	ba_dma <= '1' when vicCycle = cycleCalcSprites and MDMA_next(0) and not MDMA(0) else '0';
 
 -- -----------------------------------------------------------------------
 -- Address valid?

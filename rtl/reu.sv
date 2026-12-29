@@ -16,12 +16,16 @@ module reu
 	output reg        dma_req,
 
 	input             dma_cycle,
+	input             dma_blocked,
+	input             dma_late_ba,
+	output            dma_final_write,
 	output reg [15:0] dma_addr,
 	output reg  [7:0] dma_dout,
 	input       [7:0] dma_din,
 	output            dma_we,
 	
 	input             ram_cycle,
+	output            ram_req,
 	output reg [24:0] ram_addr,
 	output reg  [7:0] ram_dout,
 	input       [7:0] ram_din,
@@ -31,19 +35,13 @@ module reu
 	input       [7:0] cpu_dout,
 	output reg  [7:0] cpu_din,
 	input             cpu_we,
+	input             cpu_cycle,
 	input             cpu_cs,
 
 	output reg        irq
 );
 
-reg ff00_wr;
-always @(posedge clk) begin
-	reg old_we;
-	
-	old_we <= cpu_we;
-	ff00_wr <= 0;
-	if(~old_we && cpu_we && cpu_addr == 'hFF00) ff00_wr <= 1;
-end
+wire ff00_wr = cpu_cycle && cpu_we && cpu_addr == 16'hFF00;
 
 localparam STATE_IDLE     = 0;
 localparam STATE_EVAL     = 1;
@@ -60,15 +58,20 @@ wire  [1:0] op_act = op_cur[3:2]; // 0: read, 1: write, 2: verify, 3: end
 reg dma_we_r;
 assign dma_we = dma_we_r & dma_cycle;
 
+reg [15:0] length;
+reg [7:0] cmd;
+assign dma_final_write = dma_we_r && cmd[1:0] == 2 && length == 1;
+
+reg [1:0] state;
+assign ram_req = state == STATE_PROC_RAM;
+
 always @(posedge clk) begin
 	reg        old_cs;
-	reg  [1:0] state;
-	reg  [1:0] cnt;
+	reg  [3:0] cnt;
 	reg  [7:0] data[2];
 	reg [15:0] addr_c64, addr_c64_r;
 	reg [23:0] addr_ram, addr_ram_r;
-	reg [15:0] length, length_r;
-	reg  [7:0] cmd;
+	reg [15:0] length_r;
 	reg  [7:0] intr;
 	reg  [7:0] ctl;
 	reg [23:0] addr_mask;
@@ -192,7 +195,7 @@ always @(posedge clk) begin
 			STATE_PROC_RAM:
 				if(ram_cycle) begin
 					cnt <= cnt + 1'd1;
-					if(&cnt) begin
+					if(&cnt[1:0]) begin // EXT0..EXT3
 						data[op_dat] <= ram_din;
 						ram_we       <= 0;
 						stage        <= stage + 1'd1;
@@ -201,9 +204,27 @@ always @(posedge clk) begin
 				end
 
 			STATE_PROC_C64:
-				if(dma_cycle) begin
+				if(dma_blocked) begin
+					// SWAP consumes pairs of host cycles. Only a granted write
+					// commits the pair. Retry from the read on a blocked write.
+					if(cmd[1:0] == 2) begin
+						if(op_act[0]) stage <= 1;
+						else begin
+							data[op_dat] <= dma_din;
+							stage <= stage + 1'd1;
+						end
+						dma_we_r <= 0;
+						state <= STATE_EVAL;
+					end
+					else if(dma_late_ba && !op_act[0]) begin
+						data[op_dat] <= dma_din;
+						stage <= stage + 1'd1;
+						state <= STATE_EVAL;
+					end
+				end
+				else if(dma_cycle) begin
 					cnt <= cnt + 1'd1;
-					if(&cnt) begin
+					if(&cnt) begin // EXT4..CPU7
 						dma_addr     <= 0; // make sure we won't read some device's data while idling.
 						dma_we_r     <= 0;
 						data[op_dat] <= dma_din;
